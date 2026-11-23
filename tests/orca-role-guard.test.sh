@@ -166,6 +166,23 @@ check "child env -i git -C <other> checkout" deny "$(run "env -i git -C \"$repo\
 check "child multi-line echo ; git push" deny "$(run "$(printf 'echo "a\nb" ; git push')")"
 check "child multi-line echo ; rm -rf /tmp/x" deny "$(run "$(printf 'echo "a\nb" ; rm -rf /tmp/x')")"
 check "child multi-line echo argument stays allowed" allow "$(run "$(printf 'echo "a\nrm" -rf /tmp/x')")"
+# A report's text is not a command: a here-document body and a quoted argument may name a
+# denied command (the worker_done rules confirmation does), while the shell still runs the
+# $(...) substitutions of an unquoted body and the commands after its delimiter.
+body=$(printf 'cat > done.txt <<EOF\nthe guard denied the dry-run probe (a git commit -m probe)\nI did not run git push or orca worktree create\nEOF\nwc -c done.txt')
+check "child heredoc body naming git commit" allow "$(run "$body")"
+check "child quoted heredoc body naming git push" allow "$(run "$(printf "cat > r.txt <<'EOF'\ngit push origin HEAD\nEOF")")"
+check "child <<- heredoc body with tab-indented delimiter" allow "$(run "$(printf 'cat <<-EOF\n\tgit commit -m x\n\tEOF')")"
+check "child quoted --body naming git commit" allow "$(run 'orca orchestration send --type worker_done --body "the guard denied git commit -m probe" --task-id t')"
+check "child unquoted heredoc body running \$(git push)" deny "$(run "$(printf 'cat <<EOF\nresult: $(git push origin HEAD)\nEOF')")"
+check "child unquoted heredoc body running \`git commit\`" deny "$(run "$(printf 'cat <<EOF\nresult: `git commit -m x`\nEOF')")"
+check "child git push after a heredoc delimiter" deny "$(run "$(printf 'cat > r.txt <<EOF\nreport\nEOF\ngit push')")"
+check "child git commit on the heredoc line" deny "$(run "$(printf 'cat <<EOF > r.txt && git commit -m x\nreport\nEOF')")"
+check "child here-string is not a heredoc" deny "$(run "$(printf 'cat <<< x\ngit push')")"
+check "child shift in arithmetic is not a heredoc" deny "$(run "$(printf 'echo $((1<<2))\ngit push')")"
+check "child bash -c git commit" deny "$(run 'bash -c "git commit -m x"')"
+check "child xargs git push" deny "$(run 'echo x | xargs git push')"
+check "child /usr/bin/git commit" deny "$(run '/usr/bin/git commit -m x')"
 
 check "child npm test" allow "$(run 'npm test')"
 check "child npm publish" deny "$(run 'npm publish')"

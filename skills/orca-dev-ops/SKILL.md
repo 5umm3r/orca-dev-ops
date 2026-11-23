@@ -374,7 +374,8 @@ memory). For every child:
   constraints"). The child's `worker_done` body confirms it read the
   repository's Orca worktree rules; for Claude children it also confirms the
   guard is active (the child runs `git commit --dry-run -m probe` and reports
-  that the guard denied it). Children send no `status` unless asked: every
+  it with the fixed sentence "The guard denied the dry-run commit probe.").
+  Children send no `status` unless asked: every
   message wakes the coordinator.
 
 Effort mapping (the only part to update when the CLIs change):
@@ -497,6 +498,15 @@ workflow's choices and what live tests showed.
   lines, then the rules (and, for Claude, guard) confirmation; changed paths
   come in `--files-modified`. Review against those, not the summary. When the
   confirmation or verification is missing, ask for it before reviewing.
+- An empty or cut `worker_done` body: the child usually notices and sends the
+  full body as a `status` to the same Dispatch within a minute. Look for that
+  first (`orca orchestration inbox --terminal run:<run_id> --limit 20`, the
+  same dispatchId) and review it as the report; create no Task for it. Only
+  when none came, ask with
+  `orca orchestration send --to dispatch:<dispatch_id>`: to a finished worker
+  this makes a follow-up Task that closes only on its own `worker_done`, so
+  the request asks for the body in that `worker_done`. Never tell a worker
+  not to send `worker_done`: its Task then cannot close.
 - Review fixes and follow-ups reuse the same terminal/worktree through a new
   Task + Dispatch (`orca-task-create.sh` +
   `orca-worker-start.sh --terminal <handle>`); a `--terminal`-bound worker
@@ -519,6 +529,13 @@ workflow's choices and what live tests showed.
      worker waits for the reply as mail), act on an `escalation`, read a
      `status`, and review on `worker_done` (see "Review, integration,
      cleanup"). Then end the turn again.
+  - An `escalation` (stopped, `exited`, or `lost`) is not handled until its
+    Task is settled: steer or retry the worker, or tell the user. When what
+    the Task asked for already arrived another way (a `status` with the
+    report, the work done under another Task), close it yourself, since a
+    failed Dispatch puts its Task back to `ready` and nothing else closes it:
+    `orca orchestration task-update --id <task_id> --status completed --result "<what arrived, with its message id>"`.
+    A Task no longer wanted is cancelled with `--status failed --result cancelled`.
   - A `status` also wakes the coordinator: one short turn per status; read
     it and end the turn. Do not tell the user you are waiting for a report
     that the batch already contains: check `worker_done` first.
@@ -548,7 +565,8 @@ Send spec additions and mid-run corrections to the active Dispatch with
 `orca orchestration send --to dispatch:<dispatch_id>`; the child picks them up
 with `check` at its next checkpoint (the enqueue does not interrupt it). Work
 for a worker that already sent `worker_done` goes through a new Task +
-`orca-worker-start.sh --terminal <same handle>`, as for review fixes. Fall
+`orca-worker-start.sh --terminal <same handle>`, as for review fixes; its spec
+never forbids `worker_done`, which is the only thing that closes it. Fall
 back to `orca terminal send` only when the child's messages and screen show it
 has not picked the follow-up up and is not checking. Do not recreate the
 worktree or restart the agent for a course correction. Ask the

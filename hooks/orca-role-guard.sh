@@ -19,14 +19,93 @@ deny() {
 }
 # Deny for the child rules; an unknown role gets the same denies with the role explanation first.
 cdeny() { [ "$role" = unknown ] && deny "$unknown Blocked: $1"; deny "$1"; }
-# Matches a git subcommand at a command boundary, with an optional -C <path> (quoted or not).
-git_sub() { printf '%s' "$cmd" | grep -Eq "(^|[;&|(\`[:space:]])git([[:space:]]+-C[[:space:]]+(\"[^\"]*\"|'[^']*'|[^[:space:]]+))?[[:space:]]+($1)([[:space:]]|\$)"; }
+# Matches a git subcommand ($1, an ERE over the words from the subcommand on, joined by spaces):
+# a word `git` (or a path ending in /git) with an optional -C <path>, anywhere in a simple
+# command, so `xargs git push` counts too. A quoted argument is one word, so a message body or a
+# grep pattern that names `git commit` is not a git command. The string after `sh -c` (bash,
+# zsh, dash; -lc too) is a command, so it is searched as text.
+git_sub() {
+  commands | PAT="$1" awk 'BEGIN { FS = sprintf("%c", 31); p = ENVIRON["PAT"]
+      re = "^(" p ")([[:space:]]|$)"
+      raw = "(^|[;&|(`[:space:]])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(" p ")([[:space:]]|$)" }
+    { for (i = 1; i <= NF; i++) {
+        w = $i; sub(/.*\//, "", w)
+        if (w == "git") {
+          j = i + 1; if ($j == "-C") j += 2
+          s = $j; for (k = j + 1; k <= NF; k++) s = s " " $k
+          if (j <= NF && s ~ re) { found = 1; exit }
+        }
+        if (w ~ /^(sh|bash|zsh|dash)$/ && $(i + 1) ~ /^-[A-Za-z]*c[A-Za-z]*$/ && $(i + 2) ~ raw) { found = 1; exit }
+      } }
+    END { exit !found }'
+}
 # Matches a command at a command boundary.
 cmd_has() { printf '%s' "$cmd" | grep -Eq "(^|[;&|(\`[:space:]])($1)([[:space:]]|\$)"; }
 # Subcommands given to every `orca <group>` in the command, one per line (empty line: none).
 orca_subs() {
   printf '%s' "$cmd" | grep -Eo "(^|[;&|(\`[:space:]/])orca[[:space:]]+$1([[:space:]]+[^[:space:];&|)]+)?" \
     | sed -E "s/.*orca[[:space:]]+$1[[:space:]]*//"
+}
+# Drops here-document bodies: the shell feeds them to a command as input and never runs them, and
+# a report written with `cat > file <<EOF` may name a denied command. An unquoted delimiter's body
+# keeps its $(...) and `...` substitutions, one per line, since the shell runs those. A `<<`
+# counts only outside quotes and before a delimiter that starts with a letter, _ or a quote
+# (not `<<<` or a shift such as $((1<<2))).
+strip_heredocs() {
+  awk 'BEGIN { q = ""; nd = 0; body = 0 }
+    # Prints the substitutions in an unquoted body line; d and bt carry across its lines.
+    function subs(s,   i, c, out) {
+      out = ""
+      for (i = 1; i <= length(s); i++) {
+        c = substr(s, i, 1)
+        if (c == "\\") { if (d || bt) out = out c substr(s, i + 1, 1); i++; continue }
+        if (bt) { if (c == "`") { bt = 0; print out; out = "" } else out = out c; continue }
+        if (d) {
+          if (c == "(") d++
+          else if (c == ")" && !--d) { print out; out = ""; continue }
+          out = out c; continue
+        }
+        if (c == "$" && substr(s, i + 1, 1) == "(") { d = 1; i++; continue }
+        if (c == "`") bt = 1
+      }
+      if (out != "") print out
+    }
+    {
+      if (body) {
+        t = $0; if (strip[cur]) sub(/^\t+/, "", t)
+        if (t == delim[cur]) { if (++cur > nd) { body = 0; nd = 0 }; d = 0; bt = 0; next }
+        if (!quoted[cur]) subs($0)
+        next
+      }
+      for (i = 1; i <= length($0); i++) {
+        c = substr($0, i, 1)
+        if (q == "\047") { if (c == q) q = ""; continue }
+        if (c == "\\") { i++; continue }
+        if (q == "\"") { if (c == q) q = ""; continue }
+        if (c == "\047" || c == "\"") { q = c; continue }
+        if (c != "<" || substr($0, i + 1, 1) != "<") continue
+        if (substr($0, i + 2, 1) == "<") { i += 2; continue }
+        j = i + 2; s = 0
+        if (substr($0, j, 1) == "-") { s = 1; j++ }
+        while (substr($0, j, 1) ~ /[ \t]/) j++
+        if (substr($0, j, 1) !~ /[A-Za-z_\047"\\]/) { i = j - 1; continue }
+        w = ""; qd = 0
+        while (j <= length($0)) {
+          c = substr($0, j, 1)
+          if (c ~ /[ \t;&|()<>]/) break
+          if (c == "\047" || c == "\"") {
+            k = index(substr($0, j + 1), c); if (!k) k = length($0) - j + 1
+            w = w substr($0, j + 1, k - 1); j += k + 1; qd = 1; continue
+          }
+          if (c == "\\") { w = w substr($0, j + 1, 1); j += 2; qd = 1; continue }
+          w = w c; j++
+        }
+        nd++; delim[nd] = w; quoted[nd] = qd; strip[nd] = s
+        i = j - 1
+      }
+      print
+      if (nd && q == "") { body = 1; cur = 1; d = 0; bt = 0 }
+    }'
 }
 # Joins backslash-newline line continuations outside single quotes, as the shell does, so
 # every later check sees `rm -rf \<newline>/x` as `rm -rf /x`.
@@ -132,7 +211,7 @@ own=$(orca_top "$(orca_abspath "$cwd" /)")
 
 case "$tool" in
 Bash)
-  cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' | join_lines)
+  cmd=$(printf '%s' "$input" | jq -r '.tool_input.command // empty' | strip_heredocs | join_lines)
   # Every role: an orca orchestration call runs as the calling terminal, which Orca attests from
   # these variables; the Run, its wake, and the messages belong to that terminal. Nothing
   # legitimate removes (env -u/--unset, unset, env -i) or reassigns (VAR=..., export VAR=...,

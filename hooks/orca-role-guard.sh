@@ -205,6 +205,85 @@ heavy_hit() {
 }
 # True when physical path $1 is inside the own worktree; $2 = root also accepts the worktree root itself.
 in_own() { [ -n "$own" ] && orca_under "$1" "$own" && { [ "$2" = root ] || [ "$1" != "$own" ]; }; }
+# bounded <seconds> <command...>: runs the command, cut off after <seconds> where timeout(1),
+# gtimeout, or perl can do it (stock macOS has only perl).
+bounded() {
+  _s=$1; shift
+  if command -v timeout >/dev/null 2>&1; then timeout "$_s" "$@"
+  elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$_s" "$@"
+  elif command -v perl >/dev/null 2>&1; then perl -e 'alarm shift; exec @ARGV' "$_s" "$@"
+  else "$@"
+  fi
+}
+# bot_vcs_reason: for a linked worktree that is not an orca-dev-ops task worktree, prints why the
+# git commit / git push in $cmd is not allowed, or nothing when it is. Allowed: git commit on the
+# own branch, and git push <remote> with exactly one refspec that names the own branch
+# (HEAD, <branch>, HEAD:<branch>, with refs/heads/ optional), each run directly (not through
+# sh -c or xargs) in this worktree. The own branch must not be the base branch. Default deny:
+# anything not recognized as one of these forms is refused.
+bot_vcs_reason() {
+  form="Allowed in this worktree: git commit on its own branch, and git push [-u] <remote> HEAD (or <remote> <own branch>, HEAD:<own branch>), each run directly in this worktree, not through sh -c or xargs. Never push to, merge into, or rebase the base branch, and never force-push."
+  if git_sub 'checkout|switch'; then
+    echo "Blocked git commit/push in the same command as git checkout/switch: the guard checks the branch before the command runs. Run them separately. $form"; return
+  fi
+  branch=$(git -C "$own" symbolic-ref --short -q HEAD 2>/dev/null) || branch=
+  [ -n "$branch" ] || { echo "Blocked git commit/push on a detached HEAD. $form"; return; }
+  # Bounded well inside the hook's 10 s timeout, after orca_role's own Orca call.
+  base_err=$(mktemp 2>/dev/null) || base_err=/dev/null
+  base=$(bounded 4 sh "$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)/scripts/orca-base-ref.sh" "$own" 2>"$base_err") || base=
+  err=$(head -n 1 "$base_err" 2>/dev/null); [ "$base_err" = /dev/null ] || rm -f "$base_err"
+  [ -n "$base" ] || { echo "Blocked git commit/push: the base ref of this repository could not be determined${err:+ ($err)}, so the guard cannot tell the base branch from this worktree's branch. Ask whoever dispatched you."; return; }
+  if git -C "$own" rev-parse --verify -q "refs/remotes/$base" >/dev/null 2>&1; then base_branch=${base#*/}; else base_branch=$base; fi
+  main_branch=$(git -C "$(orca_main_checkout "$own")" symbolic-ref --short -q HEAD 2>/dev/null) || main_branch=
+  if [ "$branch" = "$base_branch" ] || [ "$branch" = "$main_branch" ]; then
+    echo "Blocked git commit/push: this worktree is on $branch, the base branch ($base) or the branch of the main checkout. $form"; return
+  fi
+  # P<TAB><path>: a git -C path or cd target that must be inside this worktree; X<TAB><why>: refused.
+  checks=$(commands | BR="$branch" awk "BEGIN { FS = sprintf(\"%c\", 31); br = ENVIRON[\"BR\"] } { $skip_prefix"'
+    if (w == "cd" || w == "pushd") {
+      t = "~"
+      for (k = i + 1; k <= NF; k++) { if ($k == "-") { t = "-"; break }; if ($k !~ /^-/) { t = $k; break } }
+      if (t == "-") print "X\tcd - before git commit/push"; else print "P\t" t
+      next
+    }
+    for (k = 1; k <= NF; k++) {
+      v = $k; sub(/.*\//, "", v)
+      if (v ~ /^(sh|bash|zsh|dash)$/ && $(k + 1) ~ /^-[A-Za-z]*c[A-Za-z]*$/ && $(k + 2) ~ /(^|[;&|(`[:space:]])git[[:space:]]/) { print "X\tgit run through " v " -c"; next }
+      if (v != "git") continue
+      j = k + 1; if ($j == "-C") { print "P\t" $(j + 1); j += 2 }
+      if ($j != "commit" && $j != "push") continue
+      if (k != i) { print "X\tgit " $j " run through " $i; next }
+      if ($j == "commit") next
+      n = 0
+      for (m = j + 1; m <= NF; m++) {
+        t = $m
+        if (t == "-o") { m++; continue }
+        if (t ~ /^--push-option=/ || t ~ /^-[uqvn]+$/ || t ~ /^--(set-upstream|quiet|verbose|dry-run|no-verify|verify|progress|no-progress|porcelain)$/) continue
+        if (t ~ /^-/) { print "X\tgit push option " t; next }
+        a[++n] = t
+      }
+      if (n < 2) { print "X\tgit push without an explicit remote and refspec (it would follow push.default and the upstream, which may be the base branch)"; next }
+      if (n > 2) { print "X\tgit push with more than one refspec"; next }
+      r = a[2]
+      if (r ~ /^[+:]/) { print "X\tgit push refspec " r " (force or delete)"; next }
+      src = r; dst = r
+      if (index(r, ":")) { src = substr(r, 1, index(r, ":") - 1); dst = substr(r, index(r, ":") + 1) }
+      sub(/^refs\/heads\//, "", src); sub(/^refs\/heads\//, "", dst)
+      if ((src != "HEAD" && src != br) || (dst != br && r != "HEAD")) { print "X\tgit push refspec " r " (not this worktree'"'"'s branch " br ")"; next }
+      next
+    }
+  }')
+  why=$(printf '%s\n' "$checks" | grep '^X' | cut -f 2- | head -n 1)
+  [ -n "$why" ] && { echo "Blocked $why. $form"; return; }
+  # A target the guard cannot resolve ($VAR or $(...) other than a leading $HOME, `...`, ~user)
+  # counts as outside: it may name the main checkout at run time.
+  outside=$(printf '%s\n' "$checks" | grep '^P' | cut -f 2- | while IFS= read -r p; do
+    case "$p" in ('$HOME'* | '${HOME}'*) q=${p#\$HOME}; q=${q#\$\{HOME\}} ;; (*) q=$p ;; esac
+    case "$q" in (*'$'* | *'`'* | '~'[!/]*) printf '%s\n' "$p"; break ;; esac
+    in_own "$(orca_abspath "$p" "$cwd")" root || { printf '%s\n' "$p"; break; }
+  done)
+  [ -n "$outside" ] && echo "Blocked git commit/push with $outside: it is outside this worktree ($own). $form"
+}
 
 # The own checkout: top level of the session's cwd, physical.
 own=$(orca_top "$(orca_abspath "$cwd" /)")
@@ -243,7 +322,18 @@ Bash)
     exit 0
   fi
   # child, or unknown in scope.
-  git_sub 'commit|push|merge|rebase|cherry-pick|am|revert' && cdeny "Child worktree sessions do not commit, push, merge, or rebase. Leave the changes uncommitted and report; the master session reviews, commits, rebases, merges, and pushes."
+  nocommit="Child worktree sessions do not commit, push, merge, or rebase. Leave the changes uncommitted and report; the master session reviews, commits, rebases, merges, and pushes."
+  git_sub 'merge|rebase|cherry-pick|am|revert' && cdeny "$nocommit"
+  if git_sub 'commit|push'; then
+    # orca-dev-ops task worktrees (cc-*, cx-*) never commit. Another linked worktree (an Orca
+    # bot's worker) commits and pushes its own branch, never the base branch.
+    if [ "$role" = child ] && ! orca_task_worktree "$own"; then
+      why=$(bot_vcs_reason)
+      [ -n "$why" ] && deny "$why"
+    else
+      cdeny "$nocommit"
+    fi
+  fi
 
   # orca CLI: a worker talks to its coordinator and reads state; the master session creates
   # worktrees, terminals, runs, tasks, and dispatches.

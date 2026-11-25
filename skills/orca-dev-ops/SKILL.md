@@ -55,7 +55,10 @@ The `orca-dev-ops` plugin ships these hooks and they enforce this for Claude ses
   it does not check commits. In both roles it
   blocks `orca orchestration` calls with the Orca attestation variables
   removed or reassigned (every call runs as the calling terminal). In child
-  sessions it blocks editing `.orca-dev-ops.json`, commit/push/merge/rebase,
+  sessions it blocks editing `.orca-dev-ops.json`, commit/push/merge/rebase
+  (a linked worktree not named `cc-*`/`cx-*`, such as an Orca bot's worker,
+  may commit its own branch and push it as `git push [-u] <remote> HEAD`,
+  never the base branch, never with force),
   worktree create/rm/set, `orca terminal` create/close/send/split, most
   `orca orchestration` verbs (only `ask`/`send`/`check`/`reply` and the
   read-only ones are allowed), `scripts/orca-task-create.sh` (task-create is

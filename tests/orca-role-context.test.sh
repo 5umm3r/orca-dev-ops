@@ -4,12 +4,15 @@
 hook="$root/hooks/orca-role-context.sh"
 
 repo="$tmp/dev/my repo"; mkdir -p "$repo"; marker "$repo"; new_repo "$repo"
-child="$tmp/work trees/task one"; mkdir -p "$tmp/work trees"
+child="$tmp/work trees/cc-task one"; mkdir -p "$tmp/work trees"
 git -C "$repo" worktree add -q -b task-one "$child" || exit 1
+# A linked worktree that is not an orca-dev-ops task worktree (cc-*, cx-*), such as a bot's.
+bot="$tmp/work trees/vodyanoy"; git -C "$repo" worktree add -q -b bot-task "$bot" || exit 1
 plain="$tmp/plain"; mkdir -p "$plain"; new_repo "$plain"
 broken="$tmp/broken"; marker "$broken"; printf 'gitdir: %s\n' "$tmp/nowhere" > "$broken/.git"
 orca_knows "$repo" main
 orca_knows "$child" linked
+orca_knows "$bot" linked
 orca_knows "$plain" main
 
 # ctx <cwd>: the additionalContext the hook injects (empty when it prints nothing).
@@ -122,6 +125,14 @@ has "child: Orca worktree rules" "$c" "Orca worktree rules"
 lacks "child: no AskUserQuestion" "$c" "AskUserQuestion"
 c=$(ORCA_STUB=fail ctx "$child/sub")
 has "child, Orca down, git fallback" "$c" "orca orchestration"
+
+b=$(ctx "$bot")
+has "bot worker: not a task worktree" "$b" "not an orca-dev-ops task worktree"
+has "bot worker: may commit on its own branch" "$b" "commit on this worktree's own branch"
+has "bot worker: explicit push form" "$b" "git push [-u] <remote> HEAD"
+has "bot worker: base stays off limits" "$b" "Never push to, merge into, or rebase the base branch"
+lacks "bot worker: no leave uncommitted" "$b" "leave all changes uncommitted"
+lacks "bot worker: no worker_done procedure" "$b" "worker_done"
 
 u=$(ORCA_STUB=fail ctx "$broken")
 has "unknown: role could not be determined" "$u" "could not be determined"

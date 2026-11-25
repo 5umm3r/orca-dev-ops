@@ -40,6 +40,13 @@ $base
 $work
 - Launch mode: $launch.${ORCA_CONFIG_ERROR:+ Settings warning: $ORCA_CONFIG_ERROR}" ;;
 child)
+  if ! orca_task_worktree "$(orca_top "$(orca_abspath "$cwd" /)")"; then
+    ctx="[orca-workflow] This is a linked worktree of a repository that uses the Orca worktree rules, but not an orca-dev-ops task worktree (cc-*, cx-*), for example an Orca bot's worker. Follow the instructions of whoever dispatched you.
+- You may commit on this worktree's own branch and push it explicitly: git push [-u] <remote> HEAD. Never push to, merge into, or rebase the base branch, and never force-push; the PreToolUse guard enforces this.
+- The other worktree limits still apply: edits stay inside this worktree, and destructive or external commands are blocked."
+    jq -n --arg ctx "$ctx" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$ctx}}'
+    exit 0
+  fi
   ctx="[orca-workflow] This is a child (worker) session in an Orca task worktree. Implement the plan the coordinator sent and leave all changes uncommitted.
 - Talk to the coordinator only through \`orca orchestration\`: \`ask\` for questions and \`send --type worker_done\` once to report, with the verification output and the rules confirmation in its body. Write the body to a file with the file-writing tool and send it with \`test -s <file> && ... --body-file <file>\`, so an empty body is never sent. Send no routine \`status\`: every message wakes the coordinator.
 - Follow the repository's \"Orca worktree rules\"." ;;

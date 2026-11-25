@@ -10,12 +10,12 @@ for f in src/a.sh src/b.sh src/c.sh README.md; do lines 30 > "$repo/$f"; done
 marker "$repo"
 new_repo "$repo"
 # Its linked worktrees: the child session's own, reached directly and through a symlink, and a sibling.
-child="$HOME/work trees/task one"
+child="$HOME/work trees/cc-task one"
 sibling="$tmp/elsewhere/task two"
 mkdir -p "$HOME/work trees" "$tmp/elsewhere"
 git -C "$repo" worktree add -q -b task-one "$child" && git -C "$repo" worktree add -q -b task-two "$sibling" || exit 1
 ln -s "$HOME/work trees" "$tmp/wt-link"
-child_link="$tmp/wt-link/task one"
+child_link="$tmp/wt-link/cc-task one"
 # Another in-scope repository with a linked worktree.
 other="$tmp/other"; mkdir -p "$other"; marker "$other"; new_repo "$other"
 git -C "$other" worktree add -q -b t "$tmp/other-task" || exit 1
@@ -111,7 +111,7 @@ check "master orca orchestration worker-start" allow "$(run 'orca orchestration 
 check "child Bash git commit" deny "$(run 'git commit -m x')"
 check "child rm -rf node_modules dist" allow "$(run 'rm -rf node_modules dist')"
 check "child rm -rf <own>/dist (quoted, space)" allow "$(run "rm -rf \"$child/dist\"")"
-check "child rm -rf \$HOME path inside own" allow "$(run 'rm -rf "$HOME/work trees/task one/dist"')"
+check "child rm -rf \$HOME path inside own" allow "$(run 'rm -rf "$HOME/work trees/cc-task one/dist"')"
 check "child rm -rf own via symlink" allow "$(run "rm -rf '$child_link/dist'")"
 check "child rm -rf dist, cwd via symlink" allow "$(run 'rm -rf dist' "$child_link")"
 check "child rm -rf /tmp/x" deny "$(run 'rm -rf /tmp/x')"
@@ -493,6 +493,99 @@ timed "Orca within the bound: master Write README" allow "$(write "$repo/README.
 timed "Orca within the bound: child git commit" deny "$(run 'git commit -m x')" 4
 timed "Orca within the bound: master Write src" deny "$(write "$repo/src/new.sh")" 4
 unset ORCA_CLI_TIMEOUT ORCA_STUB_DELAY
+
+# --- linked worktrees that are not orca-dev-ops task worktrees (cc-*, cx-*), such as the ones an
+# Orca bot dispatches workers into: commit on the own branch and push it explicitly are allowed;
+# base-branch commits and pushes, other refspecs, force, merge, and rebase stay denied.
+git init -q --bare "$tmp/remote.git" && git -C "$repo" remote add origin "$tmp/remote.git" \
+  && git -C "$repo" push -q origin main && git -C "$repo" push -q origin main:release \
+  && git -C "$repo" remote set-head origin main || exit 1
+ws="$tmp/workspaces/my repo"; mkdir -p "$ws"
+bot="$ws/vodyanoy"; codex_task="$ws/cx-codex task"; infix="$ws/fix-cc-thing"
+git -C "$repo" worktree add -q -b bot-task "$bot" origin/main \
+  && git -C "$repo" worktree add -q -b cx-task "$codex_task" \
+  && git -C "$repo" worktree add -q -b infix "$infix" \
+  && git -C "$repo" worktree add -q -b release "$ws/release-wt" origin/release \
+  && git -C "$repo" worktree add -q --detach "$ws/detached" || exit 1
+for w in "$bot" "$codex_task" "$infix" "$ws/release-wt" "$ws/detached"; do orca_knows "$w" linked; done
+brun() { run "$1" "${2:-$bot}"; }
+
+# The spelling a bot-dispatched worker used when the guard stopped it.
+seen='git branch --show-current && git add -A && git commit -q -m "Load each course'"'"'s look as a chunk of its own" && git rev-parse --short HEAD'
+check "bot worker: commit as a bot worker spelled it" allow "$(brun "$seen")"
+check "task worktree cc-: the same commit denied" deny "$(run "$seen")"
+check "task worktree cx-: the same commit denied" deny "$(brun "$seen" "$codex_task")"
+check "bot worker: name containing cc- is not a task worktree" allow "$(brun 'git commit -m x' "$infix")"
+check "bot worker: git commit" allow "$(brun 'git commit -m x')"
+check "bot worker: dry-run probe" allow "$(brun 'git commit --dry-run -m probe')"
+check "bot worker: cd into own then commit" allow "$(brun "cd \"$bot\" && git commit -m x")"
+check "bot worker: git -C own commit" allow "$(brun "git -C \"$bot\" commit -m x")"
+check "bot worker: from a subdirectory" allow "$(brun 'git commit -m x' "$bot/src")"
+check "bot worker: cd main checkout then commit" deny "$(brun "cd \"$repo\" && git commit -m x")"
+check "bot worker: cd .. then commit" deny "$(brun 'cd .. && git commit -m x')"
+check "bot worker: bare cd then commit" deny "$(brun 'cd; git commit -m x')"
+check "bot worker: git -C main checkout commit" deny "$(brun "git -C \"$repo\" commit -m x")"
+check "bot worker: cd \$VAR then commit" deny "$(brun 'cd "$MAIN" && git commit -m x')"
+check "bot worker: cd \$(...) then commit" deny "$(brun 'cd $(git rev-parse --show-toplevel) && git commit -m x')"
+check "bot worker: git -C \$VAR commit" deny "$(brun 'git -C "$MAIN" commit -m x')"
+check "bot worker: cd ~user then commit" deny "$(brun 'cd ~root && git commit -m x')"
+check "bot worker: cd \$HOME path inside own" allow "$(brun 'cd "$HOME/../workspaces/my repo/vodyanoy" && git commit -m x')"
+check "bot worker: commit message from a heredoc" allow "$(brun "$(printf 'git commit -m "$(cat <<%sEOF%s\nSubject\n\nBody naming git push origin main\nEOF\n)"' "'" "'")")"
+check "bot worker: push --force after the refspec" deny "$(brun 'git push origin HEAD --force')"
+check "unknown role, not a task worktree: commit denied" deny "$(run 'git commit -m x' "$tmp/liar")"
+check "bot worker: switch then commit" deny "$(brun 'git switch -c other && git commit -m x')"
+check "bot worker: checkout then commit" deny "$(brun 'git checkout release; git commit -m x')"
+check "bot worker: commit through bash -c" deny "$(brun 'bash -c "git commit -m x"')"
+check "bot worker: push through xargs" deny "$(brun 'echo origin | xargs git push')"
+check "bot worker: a release branch that is not the base" allow "$(brun 'git commit -m x' "$ws/release-wt")"
+check "bot worker: commit on a detached HEAD" deny "$(brun 'git commit -m x' "$ws/detached")"
+
+check "bot worker: push origin HEAD" allow "$(brun 'git push origin HEAD')"
+check "bot worker: push -u origin HEAD" allow "$(brun 'git push -u origin HEAD')"
+git -C "$repo" worktree add -q -b 5umm3r/slash "$ws/slash" && orca_knows "$ws/slash" linked || exit 1
+check "bot worker: push a branch with a slash" allow "$(brun 'git push -u origin 5umm3r/slash' "$ws/slash")"
+check "bot worker: push HEAD:<slash branch>" allow "$(brun 'git push origin HEAD:5umm3r/slash' "$ws/slash")"
+check "bot worker: Orca down, git fallback: commit" allow "$(ORCA_STUB=fail brun 'git commit -m x')"
+check "bot worker: push --set-upstream origin <own>" allow "$(brun 'git push --set-upstream origin bot-task')"
+check "bot worker: push origin HEAD:<own>" allow "$(brun 'git push origin HEAD:bot-task')"
+check "bot worker: push origin HEAD:refs/heads/<own>" allow "$(brun 'git push origin HEAD:refs/heads/bot-task')"
+check "bot worker: commit then push" allow "$(brun 'git add -A && git commit -m x && git push -u origin HEAD')"
+check "bot worker: bare git push" deny "$(brun 'git push')"
+check "bot worker: push without refspec" deny "$(brun 'git push origin')"
+check "bot worker: push the base branch" deny "$(brun 'git push origin main')"
+check "bot worker: push HEAD:main" deny "$(brun 'git push origin HEAD:main')"
+check "bot worker: push HEAD:refs/heads/main" deny "$(brun 'git push origin HEAD:refs/heads/main')"
+check "bot worker: push another branch" deny "$(brun 'git push origin other')"
+check "bot worker: push two refspecs" deny "$(brun 'git push origin HEAD other')"
+check "bot worker: push -f" deny "$(brun 'git push -f origin HEAD')"
+check "bot worker: push -uf" deny "$(brun 'git push -uf origin HEAD')"
+check "bot worker: push --force" deny "$(brun 'git push --force origin HEAD')"
+check "bot worker: push --force-with-lease" deny "$(brun 'git push --force-with-lease origin HEAD')"
+check "bot worker: push +HEAD" deny "$(brun 'git push origin +HEAD')"
+check "bot worker: push deletes a branch" deny "$(brun 'git push origin :bot-task')"
+check "bot worker: push --delete" deny "$(brun 'git push --delete origin bot-task')"
+check "bot worker: push --all" deny "$(brun 'git push --all origin')"
+check "bot worker: push --mirror" deny "$(brun 'git push --mirror origin')"
+check "bot worker: merge" deny "$(brun 'git merge main')"
+check "bot worker: rebase" deny "$(brun 'git rebase origin/main')"
+check "bot worker: cherry-pick" deny "$(brun 'git cherry-pick abc')"
+check "bot worker: gh pr merge" deny "$(brun 'gh pr merge 1')"
+check "bot worker: other child rules still apply" deny "$(brun 'rm -rf /tmp/x')"
+r=$(reason "$(brun 'git push')")
+has "bot worker: push reason names the allowed form" "$r" "git push [-u] <remote> HEAD"
+r=$(reason "$(run 'git commit -m x')")
+has "task worktree: reason unchanged" "$r" "Child worktree sessions do not commit"
+# The base branch comes from the base ref; when it cannot be determined, commit and push are denied.
+export ORCA_STUB_BASE_REF=origin/release
+check "bot worker: Orca base ref names the base branch" deny "$(brun 'git push origin HEAD:release')"
+check "bot worker: main is not the base then" allow "$(brun 'git push origin HEAD:bot-task')"
+check "bot worker: commit on the base branch" deny "$(brun 'git commit -m x' "$ws/release-wt")"
+check "bot worker: push from the base branch" deny "$(brun 'git push origin HEAD' "$ws/release-wt")"
+check "bot worker: a branch named like the main checkout's still denied" deny "$(brun 'git push origin HEAD:main')"
+export ORCA_STUB_BASE_REF=origin/nowhere
+check "bot worker: unknown base ref denies commit" deny "$(brun 'git commit -m x')"
+has "bot worker: unknown base ref reason" "$(reason "$(brun 'git commit -m x')")" "base ref"
+unset ORCA_STUB_BASE_REF
 
 # --- heavy.commands: a child runs a listed heavy command only through orca-heavy.sh run
 check "heavy: no setting, test suite allowed" allow "$(run 'sh tests/run_all.sh --long')"

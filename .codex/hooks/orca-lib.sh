@@ -116,6 +116,12 @@ orca_role() {
   fi
 }
 
+# orca_task_worktree <top>: true when the checkout is an orca-dev-ops task worktree, named
+# cc-<topic> (Claude) or cx-<topic> (Codex) by the coordinator. Other linked worktrees (an Orca
+# bot's workers, for example) get the child rules except that they may commit and push their own
+# branch (hooks/orca-role-guard.sh).
+orca_task_worktree() { case "${1##*/}" in cc-?* | cx-?*) return 0 ;; esac; return 1; }
+
 # orca_worktrees <dir>: physical paths of every worktree of the repository at <dir>, main first.
 orca_worktrees() {
   git -C "$1" worktree list --porcelain 2>/dev/null | while IFS= read -r _l; do

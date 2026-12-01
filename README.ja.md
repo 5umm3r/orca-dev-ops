@@ -14,7 +14,7 @@ Codex の子ワークツリーに委ねる分業を前提とする。
 | `skills/progress-report/SKILL.md` | コーディネーターの進捗報告。「進捗報告」「progress report」で、実行中の子タスクごとに推定 % を 1 行ずつ表示する |
 | `skills/orca-init/SKILL.md` | 共通の初期化手順。Claude Code では `/orca-init`、Codex では `$orca-init` で呼び出す |
 | `hooks/orca-role-context.sh` | SessionStart。master / child のどちらかをセッションへ通知する |
-| `hooks/orca-role-guard.sh` | PreToolUse。master の直接編集と child のコミットを禁止する |
+| `hooks/orca-role-guard.sh` | PreToolUse。master の直接編集と child のコミットを禁止する。master の小さな変更の上限は Bash にも効く。文書以外のファイルへの見て分かる書き換え（`sed -i`、`>`、`tee`、`cp`/`mv`、`git apply`、ファイルを書き込みで開くインタープリタのコード）は止め、それ以外のコマンドで増えた分は PostToolUse / PostToolUseFailure で数えて上限を超えたら知らせる。上限を超えたままターンを終えると、Stop で状態ごとに一度だけ止める |
 | `hooks/orca-child-control.sh` | PostToolUse。`orca worktree create` 後に制御手順を注入する |
 | `hooks/orca-coordinator-inbox.sh` | UserPromptSubmit。コーディネーターでユーザーが入力するたびに Run のメールボックスを既読にせず確認し、未読のオーケストレーションメッセージがあれば知らせる。起床が止まったり届かなかったりしても、そのターンで処理できる |
 | `hooks/orca-launch-gate.sh` | PreToolUse。このセッションでユーザーが Agent・Model・Effort の質問に回答するまで、子エージェントの起動（`terminal create --command`、`orca-terminal-create.sh`、`worker-start --agent`、`orca agent launch`、`worktree create --agent`）をブロックする（Claude と Codex） |

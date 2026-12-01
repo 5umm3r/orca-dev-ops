@@ -40,16 +40,16 @@ agent, implementing in a child, and controlling the child do not apply.
 
 The `orca-dev-ops` plugin ships these hooks and they enforce this for Claude sessions:
 - `orca-role-context.sh` (SessionStart) tells each session whether it is master or child.
-- `orca-role-guard.sh` (PreToolUse) applies only inside a checkout that opted
+- `orca-role-guard.sh` (PreToolUse; also PostToolUse, PostToolUseFailure, and Stop for the master's Bash limits) applies only inside a checkout that opted
   into these rules (the `orca-worktree-rules` marker, see "Repository
   setup"); outside that scope it does nothing. Role comes from `orca worktree
   current --json` with a git fallback; if the checkout is in scope but the
   role can't be determined, it blocks edits and mutating commands rather than
   guessing. In the master checkout it limits direct Write/Edit to the "Small
-  changes" limits below, blocks `orca worktree create` at the "Limits"
+  changes" limits below and applies them to Bash too (see "Small changes"), blocks `orca worktree create` at the "Limits"
   worktree count (and when the count cannot be determined), and blocks
   editing child worktrees and raw `git worktree add/remove`. In workflow mode
-  `direct` it allows any Write/Edit/NotebookEdit of any size in the master's
+  `direct` it allows any Write/Edit/NotebookEdit and Bash write of any size in the master's
   own main checkout and blocks every `orca worktree create` (before counting);
   editing linked worktrees and raw `git worktree add/remove` stay blocked, and
   it does not check commits. In both roles it
@@ -611,7 +611,32 @@ agent session in the same task.
 Direct edits in the master checkout are allowed within these limits (the PreToolUse guard enforces them):
 
 - Documentation (`*.md` at any depth, `docs/`, `references/`, `.claude/`): any tool, any size.
-- Other files: Edit only (no Write), at most `limits.smallChangeFiles` files (default 2) and `limits.smallChangeLines` changed lines (default 20) of uncommitted non-documentation change in total, counting existing uncommitted and untracked files.
+- Other files: Edit only (no Write), at most `limits.smallChangeFiles` files (default 2) and `limits.smallChangeLines` changed lines (default 20) of uncommitted non-documentation change in total, counting existing uncommitted and untracked files (not ignored ones, and not what `orca-init` writes: `.codex/hooks/`, `.codex/hooks.json`, `.orca-dev-ops.json`; a binary file is over the limit).
+
+The same limits cover file writes through Bash in the master's main checkout:
+
+- A command that visibly writes a non-documentation file there is blocked
+  before it runs, at any size: `sed -i`, `perl -i`, `>`/`>>`, `tee`, the
+  destination of `cp`/`mv`/`install`, `git apply` and `patch` (including a
+  patch the guard cannot read, such as standard input), and python/node/ruby
+  code given with `-c`/`-e` or a here-document that opens a literal path for
+  writing. Writes outside the checkout (scratch, `/tmp`), into documentation,
+  into ignored files, or into what `orca-init` writes (`.codex/hooks/`,
+  `.codex/hooks.json`, `.orca-dev-ops.json`) pass. Use Edit for a small fix.
+  Those `orca-init` files are not counted below either, nor by the Edit limit
+  above (Write to them stays blocked).
+- Any other command is counted: the guard records the uncommitted
+  non-documentation change before it and counts again after it (PostToolUse,
+  or PostToolUseFailure when it exits non-zero). When the total is over the
+  limits and the command added to it, the guard reports the files, the total,
+  and the limit. It does not revert anything: move the change to a child
+  worktree, setting it aside with `git stash push --include-untracked` or a
+  diff file outside the checkout and handing that to the child. Commands that
+  move HEAD (`git merge --ff-only`, `switch`, `pull`, `commit`) leave no
+  uncommitted change and are not reported.
+- A turn that ends with change over the limits is stopped once (Stop): move it
+  to a child, set it aside, or ask the user. The same state does not stop the
+  turn again.
 
 Conditions: the change does not overlap an active child's declared scope, and
 the master runs the repository's required verification before committing.
@@ -623,7 +648,7 @@ Anything beyond the limits goes through a child worktree.
 Every direct edit spends master context. When a change grows past the limits, stop and hand the rest to a child worktree instead of working around the guard.
 
 Workflow mode `direct` (see "Repository settings"): the limits above do not
-apply in the master's own main checkout; any file, any tool, any size.
+apply in the master's own main checkout; any file, any tool (Bash included), any size.
 Implement there, run the repository's required verification, then commit
 directly on the base ref and push; no task branch and no child worktree. Keep
 the review discipline of "Review, integration, cleanup" for your own

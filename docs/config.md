@@ -323,8 +323,17 @@ the create is blocked as well (fail closed).
 The small-change limits apply to the coordinator's Edit in the main
 checkout, counting existing uncommitted and untracked changes;
 documentation (`*.md`, `docs/`, `references/`, `.claude/`) is not counted and
-Write stays blocked for other files. `0` blocks every direct
-non-documentation edit. With `workflow.mode` `"direct"` none of these limits
+Write stays blocked for other files. Since 1.22.0 they cover Bash as well: a
+command that visibly writes a non-documentation file of the main checkout
+(`sed -i`, `>`, `tee`, `cp`/`mv`, `git apply`, interpreter code that opens a
+file for writing) is blocked, any other command that leaves the uncommitted
+non-documentation change over the limits is reported after it runs, and a
+turn that ends over the limits is stopped once (see `hooks/orca-role-guard.sh`).
+Ignored files are not counted, and a binary file counts as over the limit.
+What `orca-init` writes (`.codex/hooks/`, `.codex/hooks.json`,
+`.orca-dev-ops.json`) is not counted, for Edit, for Bash, or at the end of a
+turn; Write to those files stays blocked.
+`0` blocks every direct non-documentation edit. With `workflow.mode` `"direct"` none of these limits
 applies to the coordinator's own main checkout, and `orca worktree create`
 is blocked before any count.
 

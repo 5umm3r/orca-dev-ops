@@ -15,7 +15,7 @@ is delegated to child worktrees running either Claude or Codex.
 | `skills/progress-report/SKILL.md` | Coordinator progress report: on "進捗報告" or "progress report", one row per running child task with an estimated percentage |
 | `skills/orca-init/SKILL.md` | Shared repository initialization procedure; Claude Code's `/orca-init` and Codex's `$orca-init` skill |
 | `hooks/orca-role-context.sh` | SessionStart. Tells the session whether it is the master or a child |
-| `hooks/orca-role-guard.sh` | PreToolUse. Blocks direct edits by the master and commits by children |
+| `hooks/orca-role-guard.sh` | PreToolUse. Blocks direct edits by the master and commits by children. The master's small-change limits also cover Bash: a visible write into a non-documentation file (`sed -i`, `>`, `tee`, `cp`/`mv`, `git apply`, interpreter code that opens a file for writing) is blocked; PostToolUse / PostToolUseFailure count what any other command added and report it when over the limits; Stop stops a turn that ends over the limits once per state |
 | `hooks/orca-child-control.sh` | PostToolUse. Injects the control procedure after `orca worktree create` |
 | `hooks/orca-coordinator-inbox.sh` | UserPromptSubmit. On each user prompt in the coordinator, peeks at its Run's mailbox (without marking anything read) and names unread orchestration messages, so a held or lost wake is handled in that turn |
 | `hooks/orca-launch-gate.sh` | PreToolUse. Blocks a child agent launch (`terminal create --command`, `orca-terminal-create.sh`, `worker-start --agent`, `orca agent launch`, `worktree create --agent`) until the user answered the Agent, Model, and Effort questions in this session (Claude and Codex) |

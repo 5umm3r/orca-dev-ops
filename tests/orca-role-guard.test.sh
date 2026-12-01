@@ -615,4 +615,226 @@ printf '%s\n' '{"heavy":{"commands":"xcodebuild"}}' > "$repo/.orca-dev-ops.json"
 check "heavy: invalid file, no heavy limit" allow "$(run 'xcodebuild test')"
 rm -f "$repo/.orca-dev-ops.json"
 
+# --- the master's small-change limits also cover file writes through Bash: a write the guard
+# can see is denied before it runs (PreToolUse), the rest is counted after it (PostToolUse), and
+# a turn that ends over the limits is stopped once (Stop).
+bw="$tmp/bash repo"; mkdir -p "$bw/src" "$bw/docs"
+for f in src/a.js src/x.js; do lines 30 > "$bw/$f"; done
+lines 5 > "$bw/README.md"; lines 3 > "$bw/docs/index.txt"; printf '*.log\n' > "$bw/.gitignore"
+marker "$bw"; new_repo "$bw"; orca_knows "$bw" main
+bw_child="$tmp/workspaces/bw/cc-bw"; mkdir -p "$tmp/workspaces/bw"
+git -C "$bw" worktree add -q -b cc-bw "$bw_child" && orca_knows "$bw_child" linked || exit 1
+ln -s "$bw" "$tmp/bw-link"
+bwd="$tmp/bash direct"; mkdir -p "$bwd/src"; lines 30 > "$bwd/src/x.js"; marker "$bwd"
+printf '%s\n' '{"workflow":{"mode":"direct"}}' > "$bwd/.orca-dev-ops.json"
+new_repo "$bwd"; orca_knows "$bwd" main
+bwreset() { git -C "$1" reset -q --hard && git -C "$1" clean -qfd; }
+# pre/post <cwd> <tool_use_id> <command>, stop <cwd> <session_id>: the hook's output.
+pre() { jq -n --arg cwd "$1" --arg id "$2" --arg c "$3" '{hook_event_name:"PreToolUse",session_id:"s1",cwd:$cwd,tool_name:"Bash",tool_use_id:$id,tool_input:{command:$c}}' | sh "$guard"; }
+# A command that exits non-zero gets PostToolUseFailure instead of PostToolUse.
+post() { jq -n --arg cwd "$1" --arg id "$2" --arg c "$3" --arg ev "${4:-PostToolUse}" '{hook_event_name:$ev,session_id:"s1",cwd:$cwd,tool_name:"Bash",tool_use_id:$id,tool_input:{command:$c}}
+  + if $ev == "PostToolUse" then {tool_response:{stdout:"",stderr:"",interrupted:false}} else {error:"Exit code 1"} end' | sh "$guard"; }
+stop() { jq -n --arg cwd "$1" --arg s "$2" '{hook_event_name:"Stop",session_id:$s,cwd:$cwd,stop_hook_active:false}' | sh "$guard"; }
+# cycle <cwd> <command>: PreToolUse; when it allows, the command really runs in <cwd> and
+# PostToolUse follows. Prints "deny", or what PostToolUse printed ("" when silent).
+n_id=0
+cycle() {
+  n_id=$((n_id + 1)); o=$(pre "$1" "toolu_$n_id" "$2")
+  if printf '%s' "$o" | grep -q '"deny"'; then echo deny; return; fi
+  [ -z "$o" ] || { echo "unexpected pre output: $o"; return; }
+  if (cd "$1" && sh -c "$2") >/dev/null 2>&1; then post "$1" "toolu_$n_id" "$2"
+  else post "$1" "toolu_$n_id" "$2" PostToolUseFailure; fi
+}
+# bcheck <name> <deny|allow> <cwd> <command>: PreToolUse alone.
+bcheck() { check "$1" "$2" "$(jq -n --arg cwd "$3" --arg c "$4" '{hook_event_name:"PreToolUse",cwd:$cwd,tool_name:"Bash",tool_use_id:"toolu_b",tool_input:{command:$c}}')"; }
+told() { printf '%s' "$1" | jq -r '.reason // .hookSpecificOutput.additionalContext // empty' 2>/dev/null; }
+blocks() { printf '%s' "$1" | jq -e '.decision == "block"' >/dev/null 2>&1 && echo yes || echo no; }
+
+# A: a write the guard cannot see beforehand (a computed path) is counted afterwards.
+big_py=$(printf "python3 - <<'EOF'\nimport os\np = os.path.join('src', 'big' + '.js')\nwith open(p, 'w') as f:\n    f.write('x\\\\n' * 100)\nEOF")
+if command -v python3 >/dev/null 2>&1; then
+  out=$(cycle "$bw" "$big_py")
+  result "bash A: python heredoc over the limit is reported" yes "$(blocks "$out")"
+  r=$(told "$out")
+  has "bash A: report names the file" "$r" "src/big.js"
+  has "bash A: report gives the total and the limit" "$r" "1 file(s) and 100 changed line(s); the limit is 2 file(s) and 20 line(s)"
+  has "bash A: report says to move it to a child" "$r" "child worktree"
+  has "bash A: report names git stash" "$r" "git stash"
+  has "bash A: report says nothing was reverted" "$r" "not reverted"
+  result "bash A: the file was written (not reverted)" yes "$([ -f "$bw/src/big.js" ] && echo yes)"
+  result "bash A: no state file is left" "" "$(ls "$bw/.git/orca-guard" 2>/dev/null | grep '^bash-')"
+  # Already over the limit: a command that adds nothing says nothing; one that adds more does.
+  result "bash A: over the limit, a read-only command is silent" "" "$(cycle "$bw" 'git status --short')"
+  result "bash A: over the limit, more lines are reported" yes "$(blocks "$(cycle "$bw" "$(printf "python3 -c \"import os; open(os.path.join('src','big.js'),'a').write('y\\\\n')\"")")")"
+  bwreset "$bw"
+  # A failing command still gets counted.
+  out=$(cycle "$bw" "$big_py
+false")
+  result "bash A: a write followed by a failure is reported (PostToolUseFailure)" yes "$(printf '%s' "$out" | jq -e '.hookSpecificOutput.hookEventName == "PostToolUseFailure" and (.hookSpecificOutput.additionalContext | test("src/big.js"))' >/dev/null 2>&1 && echo yes || echo no)"
+  bwreset "$bw"
+  # Documentation through Bash: not counted, at any size.
+  doc_py=$(printf "python3 - <<'EOF'\nopen('docs/big.txt', 'w').write('x\\\\n' * 100)\nopen('README.md', 'a').write('y\\\\n' * 100)\nEOF")
+  result "bash A: python heredoc into docs/ and *.md is silent" "" "$(cycle "$bw" "$doc_py")"
+  result "bash A: docs were written" yes "$([ -s "$bw/docs/big.txt" ] && echo yes)"
+  bwreset "$bw"
+  # A gitignored file is not counted.
+  result "bash A: a gitignored file is silent" "" "$(cycle "$bw" "$(printf "python3 -c \"import os; open(os.path.join('src','build'+'.log'),'w').write('x\\\\n'*100)\"")")"
+  bwreset "$bw"
+  # A commit in the same command does not hide the write when the change stays uncommitted.
+  result "bash A: an empty commit before the write is still reported" yes "$(blocks "$(cycle "$bw" "git commit -q --allow-empty -m x && $big_py")")"
+  bwreset "$bw"
+else
+  echo "SKIP bash A: python3 is missing"
+fi
+
+# HEAD moves: a fast-forward of a large change is not an uncommitted change.
+git -C "$bw" switch -q -c big && lines 300 > "$bw/src/merged.js" && lines 300 > "$bw/src/merged2.js" \
+  && git -C "$bw" add -A && git -C "$bw" commit -q -m big && git -C "$bw" switch -q main || exit 1
+# An over-limit untracked file stays in the tree: silence proves the merged files are not counted.
+lines 100 > "$bw/src/pending.js"
+result "bash A: git merge --ff-only of a large change is silent" "" "$(cycle "$bw" 'git merge -q --ff-only big')"
+result "bash A: PostToolUse without a PreToolUse snapshot is silent, over the limit" "" "$(post "$bw" toolu_none 'true')"
+rm -f "$bw/src/pending.js"
+result "bash A: the merge happened" yes "$([ -f "$bw/src/merged.js" ] && echo yes)"
+git -C "$bw" switch -q big && git -C "$bw" switch -q main
+result "bash A: switch is silent" "" "$(cycle "$bw" 'git switch -q big && git switch -q main')"
+lines 100 > "$bw/src/c.js"
+result "bash A: committing an over-limit change is silent" "" "$(cycle "$bw" 'git add -A && git commit -q -m c')"
+
+# B: a write the guard can see in the command is denied before it runs.
+bcheck "bash B: sed -i src/x.js" deny "$bw" "sed -i '' 's/line/x/' src/x.js"
+bcheck "bash B: sed -i (GNU) src/x.js" deny "$bw" "sed -i 's/line/x/' src/x.js"
+bcheck "bash B: sed -i.bak -e src/x.js" deny "$bw" "sed -i.bak -e 's/line/x/' src/x.js"
+bcheck "bash B: sed -i README.md" allow "$bw" "sed -i '' 's/line/x/' README.md"
+bcheck "bash B: sed -i docs file" allow "$bw" "sed -i '' 's/a/b/' docs/missing.txt"
+bcheck "bash B: sed without -i" allow "$bw" "sed 's/line/x/' src/x.js"
+bcheck "bash B: perl -pi -e src/x.js" deny "$bw" "perl -pi -e 's/line/x/' src/x.js"
+bcheck "bash B: echo x > src/x.js" deny "$bw" 'echo x > src/x.js'
+bcheck "bash B: echo x >src/new.js" deny "$bw" 'echo x >src/new.js'
+bcheck "bash B: echo x >> src/x.js" deny "$bw" 'echo x >> src/x.js'
+bcheck "bash B: printf 1> src/x.js" deny "$bw" 'printf x 1> src/x.js'
+bcheck "bash B: absolute path with a space" deny "$bw" "echo x > \"$bw/src/x.js\""
+bcheck "bash B: through a symlink" deny "$bw" "echo x > '$tmp/bw-link/src/x.js'"
+bcheck "bash B: ~ path" deny "$bw" "echo x > ~/'../bash repo/src/x.js'"
+bcheck "bash B: \$HOME path" deny "$bw" 'echo x > "$HOME/../bash repo/src/x.js"'
+bcheck "bash B: line continuation" deny "$bw" "echo x > ${cont}src/x.js"
+bcheck "bash B: from a subdirectory" deny "$bw/src" 'echo x > x.js'
+bcheck "bash B: cat > src heredoc" deny "$bw" "$(printf "cat > src/new.js <<'EOF'\nconst a = 1\nEOF")"
+bcheck "bash B: tee src/x.js" deny "$bw" 'echo x | tee -a src/x.js'
+bcheck "bash B: cp to src" deny "$bw" 'cp README.md src/z.js'
+bcheck "bash B: cp into the src directory" deny "$bw" "cp \"$tmp/scratch/n.js\" src/"
+bcheck "bash B: mv to src" deny "$bw" "mv \"$tmp/scratch/n.js\" src/n.js"
+bcheck "bash B: install -m to src" deny "$bw" "install -m 644 \"$tmp/scratch/n.js\" src/n.js"
+bcheck "bash B: python -c open w" deny "$bw" "python3 -c \"open('src/y.js', 'w').write('x')\""
+bcheck "bash B: python heredoc write_text" deny "$bw" "$(printf "python3 - <<'EOF'\nfrom pathlib import Path\nPath('src/y.py').write_text('x')\nEOF")"
+bcheck "bash B: node -e writeFileSync" deny "$bw" "node -e \"require('fs').writeFileSync('src/y.js', 'x')\""
+bcheck "bash B: ruby -e File.write" deny "$bw" "ruby -e \"File.write('src/y.rb', 'x')\""
+bcheck "bash B: python reading src, writing scratch" allow "$bw" "python3 -c \"print(open('src/x.js').read()); open('$tmp/scratch/o.txt', 'w')\""
+bcheck "bash B: python writing docs" allow "$bw" "python3 -c \"open('docs/o.txt', 'w').write('x')\""
+printf 'diff --git a/src/x.js b/src/x.js\n--- a/src/x.js\n+++ b/src/x.js\n@@ -1 +1 @@\n-line 1\n+x\n' > "$tmp/scratch/src.patch"
+printf 'diff --git a/docs/a.txt b/docs/a.txt\nnew file mode 100644\n--- /dev/null\n+++ b/docs/a.txt\n@@ -0,0 +1 @@\n+x\n' > "$tmp/scratch/doc.patch"
+bcheck "bash B: git apply of a src patch" deny "$bw" "git apply \"$tmp/scratch/src.patch\""
+bcheck "bash B: patch -p1 < src patch" deny "$bw" "patch -p1 < \"$tmp/scratch/src.patch\""
+bcheck "bash B: git apply from standard input" deny "$bw" "git diff other | git apply"
+bcheck "bash B: git apply of a docs patch" allow "$bw" "git apply \"$tmp/scratch/doc.patch\""
+bcheck "bash B: git apply --check" allow "$bw" "git apply --check \"$tmp/scratch/src.patch\""
+bcheck "bash B: git -C scratch apply" allow "$bw" "git -C \"$tmp/scratch\" apply src.patch"
+r=$(reason "$(jq -n --arg cwd "$bw" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"echo x > src/x.js"}}')")
+has "bash B: reason names the target" "$r" "src/x.js"
+has "bash B: reason is the Edit limit message" "$r" "Implementation happens in a child worktree (orca worktree create). This main checkout allows documentation"
+has "bash B: reason says to use Edit for a small fix" "$r" "use Edit"
+# Not a write into a non-documentation file of this checkout.
+bcheck "bash B: quoted > in a grep pattern" allow "$bw" "grep -n '>' src/a.js"
+bcheck "bash B: quoted > in an echo" allow "$bw" 'echo "a > src/x.js"'
+bcheck "bash B: perl -Ilib -ne reads src" allow "$bw" "perl -Ilib -ne 'print' src/a.js"
+bcheck "bash B: perl -M -e reads src" allow "$bw" "perl -MList::Util=sum -e 'print 1' src/a.js"
+bcheck "bash B: arithmetic (( n > 3 ))" allow "$bw" 'n=5; if (( n > 3 )); then echo big; fi'
+bcheck "bash B: \$(( 1 > 2 ))" allow "$bw" 'echo $((1>2))'
+bcheck "bash B: [[ a > b ]]" allow "$bw" '[[ b > a ]] && echo yes'
+bcheck "bash B: 2>/dev/null" allow "$bw" 'ls src 2>/dev/null'
+bcheck "bash B: >&2" allow "$bw" 'echo x >&2'
+bcheck "bash B: 2>&1 | tail" allow "$bw" 'sh tests/x.sh 2>&1 | tail -5'
+bcheck "bash B: scratch target" allow "$bw" "echo x > \"$tmp/scratch/out.js\""
+bcheck "bash B: /tmp target" allow "$bw" 'echo x > /tmp/orca-guard-test.js'
+bcheck "bash B: cd to scratch first" allow "$bw" "cd \"$tmp/scratch\" && echo x > out.js"
+bcheck "bash B: gitignored target" allow "$bw" 'npm test 2>&1 | tee test.log'
+bcheck "bash B: docs target" allow "$bw" 'echo x > docs/note.txt'
+bcheck "bash B: *.md target" allow "$bw" 'echo x >> src/NOTES.md'
+bcheck "bash B: unresolvable \$VAR target" allow "$bw" 'echo x > "$OUT/x.js"'
+bcheck "bash B: cp out of the checkout" allow "$bw" "cp src/a.js \"$tmp/scratch/\""
+bcheck "bash B: heredoc body naming a redirect" allow "$bw" "$(printf "cat > \"$tmp/scratch/r.txt\" <<'EOF'\necho x > src/x.js\nEOF")"
+
+# The child and workflow.mode direct: unchanged, nothing is stopped or reported.
+for c in "sed -i '' 's/line/x/' src/x.js" 'echo x > src/x.js'; do
+  bcheck "bash child: $c" allow "$bw_child" "$c"
+  bcheck "bash direct: $c" allow "$bwd" "$c"
+done
+if command -v python3 >/dev/null 2>&1; then
+  result "bash child: python heredoc over the limit is silent" "" "$(cycle "$bw_child" "$big_py")"
+  result "bash child: Stop is silent" "" "$(stop "$bw_child" s-child)"
+  result "bash direct: python heredoc over the limit is silent" "" "$(cycle "$bwd" "$big_py")"
+  result "bash direct: Stop is silent" "" "$(stop "$bwd" s-direct)"
+  bwreset "$bw_child"; bwreset "$bwd"
+fi
+
+# C: a turn that ends over the limits is stopped once per state.
+bwreset "$bw"
+result "bash C: within the limits, Stop is silent" "" "$(stop "$bw" s-stop)"
+lines 100 > "$bw/src/stop.js"
+out=$(stop "$bw" s-stop)
+result "bash C: over the limits, Stop blocks" yes "$(blocks "$out")"
+r=$(told "$out")
+has "bash C: names the file" "$r" "src/stop.js"
+has "bash C: offers moving it to a child" "$r" "child worktree"
+has "bash C: offers asking the user" "$r" "ask the user"
+result "bash C: the same state, the second Stop passes" "" "$(stop "$bw" s-stop)"
+result "bash C: another session is told once too" yes "$(blocks "$(stop "$bw" s-other)")"
+lines 50 >> "$bw/src/stop.js"
+result "bash C: a changed state is told again" yes "$(blocks "$(stop "$bw" s-stop)")"
+result "bash C: and passes after that" "" "$(stop "$bw" s-stop)"
+has "bash C: someone else's change goes to the user" "$(told "$(stop "$bw" s-third)")" "ask the user instead of setting it aside"
+lines 200 > "$bw/docs/big.txt"; rm -f "$bw/src/stop.js"
+result "bash C: documentation only, Stop is silent" "" "$(stop "$bw" s-stop)"
+# What orca-init writes (.codex/hooks/, .codex/hooks.json, .orca-dev-ops.json) is not counted
+# for Bash or Stop, even though it is not documentation.
+bwreset "$bw"
+init_sh=$(printf 'mkdir -p .codex/hooks && for f in orca-launch-gate.sh orca-lib.sh; do awk %s > .codex/hooks/$f; done && awk %s > .codex/hooks.json && awk %s > .orca-dev-ops.json' \
+  "'BEGIN { for (i = 1; i <= 300; i++) print \"x\" i }'" "'BEGIN { for (i = 1; i <= 40; i++) print i }'" "'BEGIN { print \"{}\" }'")
+printf '%s\n' "$init_sh" > "$tmp/scratch/fake-init.sh"
+result "orca-init output: a script writing it is silent" "" "$(cycle "$bw" "sh \"$tmp/scratch/fake-init.sh\"")"
+result "orca-init output: the files were written" yes "$([ -s "$bw/.codex/hooks/orca-lib.sh" ] && [ -s "$bw/.orca-dev-ops.json" ] && echo yes)"
+result "orca-init output: Stop is silent" "" "$(stop "$bw" s-init)"
+bcheck "orca-init output: echo > .orca-dev-ops.json" allow "$bw" "echo '{}' > .orca-dev-ops.json"
+bcheck "orca-init output: cp to .codex/hooks/" allow "$bw" "cp \"$tmp/scratch/n.js\" .codex/hooks/x.sh"
+bcheck "orca-init output: other .codex files still count" deny "$bw" "echo x > .codex/config.toml"
+lines 100 > "$bw/src/after-init.js"
+r=$(told "$(stop "$bw" s-init)")
+has "orca-init output: Stop still counts other files" "$r" "src/after-init.js"
+lacks "orca-init output: Stop does not list orca-init files" "$r" ".codex/hooks"
+lacks "orca-init output: Stop does not list the settings" "$r" ".orca-dev-ops.json"
+rm -f "$bw/src/after-init.js"
+# The master's Edit does not count them either, as existing changes or as the edited file.
+check "orca-init output present: Edit 1 line of src" allow "$(edit_in "$bw" "$bw/src/a.js" 1)"
+check "orca-init output present: Edit 20 lines of src" allow "$(edit_in "$bw" "$bw/src/a.js" 20)"
+check "orca-init output present: Edit 21 lines of src still denied" deny "$(edit_in "$bw" "$bw/src/a.js" 21)"
+check "orca-init output: Edit 30 lines of .codex/hooks/orca-lib.sh" allow "$(edit_in "$bw" "$bw/.codex/hooks/orca-lib.sh" 30)"
+check "orca-init output: Edit 30 lines of .orca-dev-ops.json" allow "$(edit_in "$bw" "$bw/.orca-dev-ops.json" 30)"
+check "orca-init output: Write .orca-dev-ops.json still denied" deny "$(write "$bw/.orca-dev-ops.json" "$bw")"
+check "orca-init output: Edit 30 lines of another .codex file denied" deny "$(edit_in "$bw" "$bw/.codex/config.toml" 30)"
+bwreset "$bw"
+
+# A binary file counts as over the line limit, for Stop and for the master's Edit alike.
+bwreset "$bw"
+printf 'a\000b\n' > "$bw/src/blob.bin"
+result "bash C: an untracked binary file stops the turn" yes "$(blocks "$(stop "$bw" s-bin)")"
+check "bash: Edit 1 line with an untracked binary present" deny "$(edit_in "$bw" "$bw/src/a.js" 1)"
+bwreset "$bw"
+check "bash: Edit 1 line on a clean tree" allow "$(edit_in "$bw" "$bw/src/a.js" 1)"
+
+# The guard is registered for the events it handles.
+pj="$root/.claude-plugin/plugin.json"
+for ev in PreToolUse PostToolUse PostToolUseFailure Stop; do
+  result "registration: $ev runs orca-role-guard.sh" yes "$(jq -e --arg ev "$ev" '[.hooks[$ev][] | select($ev == "Stop" or (.matcher | split("|") | index("Bash"))) | .hooks[].command | select(test("orca-role-guard.sh"))] | length == 1' "$pj" >/dev/null && echo yes || echo no)"
+done
+
 exit "$fail"

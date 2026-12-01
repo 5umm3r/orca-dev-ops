@@ -21,12 +21,19 @@
 #   maxWaitSeconds 1800  after this long waiting in total, run anyway (with a warning): in a
 #                    free slot when only the load or memory check held it back, else without one
 #   priority "low"   normal, low (nice 10), or background (taskpolicy -b: efficiency cores only)
+#   maxRunSeconds 3600  stop <command> (its whole process tree) after it has run this long; 0 off
+#   idleSeconds 600  stop <command> when its process tree used less than idleCpuPercent of one
+#                    core over the last idleSeconds (a hung run: no CPU, never exits); 0 off
+#   idleCpuPercent 2 the CPU share (of one core) under which the tree counts as idle
+# A stopped command gets TERM, then KILL after 10 s; the wrapper says why on stderr, frees the
+# slot, and exits 124.
 # While waiting it prints why on stderr, when the reason changes and once a minute.
 # Without a git repository or a slot directory it can write to (a real mkdir is tried; a Codex
 # child needs --add-dir for it), it warns and runs <command> directly.
-# Exit codes: <command>'s own; 64 usage error. Requires git and jq.
+# Exit codes: <command>'s own; 124 stopped (maxRunSeconds or idleSeconds); 64 usage error. Requires git and jq.
 # Test hooks: ORCA_HEAVY_NCPU, ORCA_HEAVY_MEM_GB (machine figures), ORCA_HEAVY_PROBE (a command
-# printing "<load1> <free memory percent>"), ORCA_HEAVY_POLL (seconds between checks, default 10).
+# printing "<load1> <free memory percent>"), ORCA_HEAVY_POLL (seconds between checks, default 10),
+# ORCA_HEAVY_WATCH_POLL (seconds between the watch's CPU checks, default 5).
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/hooks/orca-lib.sh"
 usage() { printf 'orca-heavy: %s\nusage: orca-heavy.sh run [--] <command> [<arg>...] | status\n' "$*" >&2; exit 64; }
@@ -40,7 +47,7 @@ status) shift; [ $# -eq 0 ] || usage "status takes no arguments" ;;
 esac
 
 # --- settings
-defaults='{"concurrency":"auto","coresPerSlot":6,"memoryGBPerSlot":16,"maxLoad":0.8,"minFreeMemory":20,"maxWaitSeconds":1800,"priority":"low"}'
+defaults='{"concurrency":"auto","coresPerSlot":6,"memoryGBPerSlot":16,"maxLoad":0.8,"minFreeMemory":20,"maxWaitSeconds":1800,"priority":"low","maxRunSeconds":3600,"idleSeconds":600,"idleCpuPercent":2}'
 settings=$defaults warning=
 if git rev-parse --git-dir >/dev/null 2>&1; then
   orca_config_load "$PWD"
@@ -143,6 +150,7 @@ if [ "$cmd" = status ]; then
      cores: $ncpu, memoryGB: $mem, load: (if $load == "-" then null else ($load | tonumber) + 0 end),
      loadLimit: (($ll | tonumber) + 0), freeMemory: (if $free == "-" then null else ($free | tonumber) + 0 end),
      minFreeMemory: $mf, priority: $s.priority, maxWaitSeconds: $s.maxWaitSeconds,
+     maxRunSeconds: $s.maxRunSeconds, idleSeconds: $s.idleSeconds, idleCpuPercent: $s.idleCpuPercent,
      held: $held, waiting: $wl, slotDir: (if $dir == "" then null else $dir end),
      warning: (if $w == "" then null else $w end)}'
   exit 0
@@ -157,9 +165,88 @@ runit() {
   esac
 }
 nolock="no writable slot directory (not a git repository, or <git common dir>/orca-heavy is not writable from here; a Codex child needs --add-dir for it)"
+# --- watch: runs <command> in the background and stops its process tree when it runs past
+# maxRunSeconds or stays idle (under idleCpuPercent of one core) for idleSeconds.
+max_run=$(get maxRunSeconds) idle_after=$(get idleSeconds) idle_pct=$(get idleCpuPercent)
+watch_poll=${ORCA_HEAVY_WATCH_POLL:-5}
+job=
+# tree <pid>: <pid> and all its descendants, one per line.
+tree() {
+  ps -A -o pid= -o ppid= 2>/dev/null | awk -v r="$1" '
+    { kid[$2] = kid[$2] " " $1 }
+    END { q[1] = r; n = 1; for (i = 1; i <= n; i++) { print q[i]; m = split(kid[q[i]], k, " ")
+          for (j = 1; j <= m; j++) q[++n] = k[j] } }'
+}
+# cpu_step <pid> <file>: CPU seconds <pid>'s tree used since the sample in <file> (a process
+# new since then counts in full, so short-lived children such as a test runner's jobs count),
+# then stores the new sample in <file>.
+cpu_step() {
+  ps -A -o pid= -o ppid= -o time= 2>/dev/null | awk -v r="$1" -v f="$2" '
+    function sec(t,   d, n, a, s, i) { d = 0; if (index(t, "-")) { split(t, a, "-"); d = a[1]; t = a[2] }
+      n = split(t, a, ":"); s = 0; for (i = 1; i <= n; i++) s = s * 60 + a[i]; return d * 86400 + s }
+    BEGIN { while ((getline line < f) > 0) { split(line, a, " "); old[a[1]] = a[2] } close(f) }
+    { kid[$2] = kid[$2] " " $1; t[$1] = sec($3) }
+    END { q[1] = r; n = 1; for (i = 1; i <= n; i++) { m = split(kid[q[i]], k, " ")
+          for (j = 1; j <= m; j++) q[++n] = k[j] }
+          s = 0; printf "" > f
+          for (i = 1; i <= n; i++) { p = q[i]; d = t[p] - ((p in old) ? old[p] : 0); if (d > 0) s += d
+            print p, t[p] > f }
+          printf "%.2f", s }'
+}
+# stop_tree <pid>: TERM to the tree, KILL to what is left after 10 s.
+stop_tree() {
+  pids=$(tree "$1")
+  # shellcheck disable=SC2086
+  kill -TERM $pids 2>/dev/null
+  k=0; while alive "$1" && [ "$k" -lt 100 ]; do sleep 0.1; k=$((k + 1)); done
+  for p in $pids; do alive "$p" && kill -KILL "$p" 2>/dev/null; done
+}
+# watched <command>: runit with the watch; exits with <command>'s code, or 124 when stopped.
+watched() {
+  if [ "$max_run" -eq 0 ] && [ "$idle_after" -eq 0 ]; then runit "$@"; return $?; fi
+  exec 3<&0
+  runit "$@" 0<&3 3<&- &
+  job=$!
+  exec 3<&-
+  t0=$(date +%s) mark_t=$t0 used=0 why=
+  sample=${TMPDIR:-/tmp}/orca-heavy-cpu.$$
+  : > "$sample"
+  ticks=$(awk -v p="$watch_poll" 'BEGIN { t = int(p / 0.2); print (t < 1) ? 1 : t }')
+  while alive "$job" && [ -z "$why" ]; do
+    # Short sleeps, so the end of <command> is seen at once.
+    k=0; while [ "$k" -lt "$ticks" ] && alive "$job"; do sleep 0.2; k=$((k + 1)); done
+    alive "$job" || break
+    now=$(date +%s)
+    if [ "$max_run" -gt 0 ] && [ $((now - t0)) -ge "$max_run" ]; then
+      why="ran ${max_run}s (maxRunSeconds)"
+    elif [ "$idle_after" -gt 0 ]; then
+      # CPU used since the last busy mark; the mark moves on whenever that is at least
+      # idleCpuPercent of the time since it.
+      used=$(awk -v u="$used" -v s="$(cpu_step "$job" "$sample")" 'BEGIN { printf "%.2f", u + s }')
+      if awk -v u="$used" -v d=$((now - mark_t)) -v p="$idle_pct" 'BEGIN { exit !(d > 0 && u * 100 >= d * p) }'; then
+        mark_t=$now used=0
+      elif [ $((now - mark_t)) -ge "$idle_after" ]; then
+        why="used ${used} s of CPU in the last $((now - mark_t))s (under ${idle_pct}% of a core, idleSeconds $idle_after): hung?"
+      fi
+    fi
+  done
+  rm -f "$sample"
+  if [ -n "$why" ]; then
+    say "stopped: $why: $*"
+    stop_tree "$job"
+    wait "$job" 2>/dev/null
+    job=
+    return 124
+  fi
+  wait "$job"; c=$?
+  job=
+  return $c
+}
 if [ -z "$lockdir" ]; then
   say "warning: $nolock; running without a slot: $*"
-  runit "$@"
+  trap '[ -n "$job" ] && stop_tree "$job"; exit 130' INT
+  trap '[ -n "$job" ] && stop_tree "$job"; exit 143' TERM
+  watched "$@"
   exit $?
 fi
 
@@ -193,8 +280,8 @@ release() {
   held=
 }
 trap 'release' EXIT
-trap 'release; exit 130' INT
-trap 'release; exit 143' TERM
+trap '[ -n "$job" ] && stop_tree "$job"; release; exit 130' INT
+trap '[ -n "$job" ] && stop_tree "$job"; release; exit 143' TERM
 cmdline=$*
 while :; do
   now=$(date +%s)
@@ -226,7 +313,7 @@ while :; do
 done
 rm -f "$me"
 [ -n "$held" ] && say "slot ${held##*/slot-}/$slots ($conc: $ncpu cores, $memgb GB), priority $(get priority): $cmdline"
-runit "$@"
+watched "$@"
 code=$?
 release
 exit "$code"

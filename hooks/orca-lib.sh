@@ -171,8 +171,11 @@ ORCA_HEAVY_CHECK='need("concurrency"; . == "auto" or (int and . >= 1); "\"auto\"
       need("maxLoad"; type == "number" and . > 0; "a number > 0"),
       need("minFreeMemory"; int and . >= 0 and . <= 100; "an integer from 0 to 100"),
       need("maxWaitSeconds"; int and . >= 0; "an integer >= 0"),
-      need("priority"; . == "normal" or . == "low" or . == "background"; "\"normal\", \"low\", or \"background\"")'
-ORCA_HEAVY_LOCAL_KEYS='"concurrency", "coresPerSlot", "memoryGBPerSlot", "maxLoad", "minFreeMemory", "maxWaitSeconds", "priority"'
+      need("priority"; . == "normal" or . == "low" or . == "background"; "\"normal\", \"low\", or \"background\""),
+      need("maxRunSeconds"; int and . >= 0; "an integer >= 0"),
+      need("idleSeconds"; int and . >= 0; "an integer >= 0"),
+      need("idleCpuPercent"; type == "number" and . > 0 and . <= 100; "a number > 0 and <= 100")'
+ORCA_HEAVY_LOCAL_KEYS='"concurrency", "coresPerSlot", "memoryGBPerSlot", "maxLoad", "minFreeMemory", "maxWaitSeconds", "priority", "maxRunSeconds", "idleSeconds", "idleCpuPercent"'
 ORCA_CONFIG_DEFS='def int: type == "number" and . == floor;
   def word: type == "string" and test("^\\S+$");
   def need($k; ok; $what): if has($k) and (.[$k] | ok | not) then "\($k) must be \($what)" else empty end;'

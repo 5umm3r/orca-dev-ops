@@ -188,6 +188,45 @@ chmod 755 "$slotdir"
 result "not a git repository: runs" ok "$(cd "$plain" && sh "$script" run -- echo ok 2>"$tmp/n-err")"
 has "not a git repository: warns" "$(cat "$tmp/n-err")" "running without a slot: echo ok"
 
+# --- watch: maxRunSeconds and idleSeconds stop the command's tree, exit 124
+result "watch: defaults in status" '{"maxRunSeconds":3600,"idleSeconds":600,"idleCpuPercent":2}' \
+  "$(st '{maxRunSeconds, idleSeconds, idleCpuPercent}')"
+export ORCA_HEAVY_WATCH_POLL=0.4
+# burn <seconds>: one process using a full core for that long.
+burn="perl -e '\$t = time; 1 while time - \$t < \$ARGV[0]'"
+echo '{"maxRunSeconds":2,"idleSeconds":0}' > "$HOME/.config/orca-dev-ops/heavy.json"
+t0=$(date +%s)
+result "maxRunSeconds 2: a long command is stopped with 124" 124 "$(sh "$script" run -- sleep 30 2>"$tmp/x-err"; echo $?)"
+result "maxRunSeconds 2: stopped within a few seconds" yes "$([ $(($(date +%s) - t0)) -lt 12 ] && echo yes || echo no)"
+has "maxRunSeconds 2: says why" "$(cat "$tmp/x-err")" "orca-heavy: stopped: ran 2s (maxRunSeconds): sleep 30"
+result "maxRunSeconds 2: slot released" 0 "$(slots_held)"
+result "maxRunSeconds 2: a short command keeps its exit code" 7 "$(sh "$script" run -- sh -c 'exit 7' 2>/dev/null; echo $?)"
+echo '{"maxRunSeconds":0,"idleSeconds":2}' > "$HOME/.config/orca-dev-ops/heavy.json"
+rm -f "$tmp/x-pid"
+t0=$(date +%s)
+result "idleSeconds 2: an idle command is stopped with 124" 124 \
+  "$(sh "$script" run -- sh -c 'sleep 30 & echo $! > "$1"; wait' x "$tmp/x-pid" 2>"$tmp/x-err"; echo $?)"
+result "idleSeconds 2: stopped within a few seconds" yes "$([ $(($(date +%s) - t0)) -lt 12 ] && echo yes || echo no)"
+has "idleSeconds 2: says why" "$(cat "$tmp/x-err")" "(under 2% of a core, idleSeconds 2): hung?"
+result "idleSeconds 2: the command's children are stopped too" no \
+  "$(kill -0 "$(cat "$tmp/x-pid")" 2>/dev/null && echo yes || echo no)"
+result "idleSeconds 2: slot released" 0 "$(slots_held)"
+result "idleSeconds 2: a busy command runs to its end" 0 "$(sh "$script" run -- sh -c "$burn 5" 2>/dev/null; echo $?)"
+result "idleSeconds 2: busy short-lived children count" 0 \
+  "$(sh "$script" run -- sh -c "k=0; while [ \$k -lt 12 ]; do $burn 0.4 || :; sleep 0.05; k=\$((k + 1)); done; $burn 1" 2>/dev/null; echo $?)"
+result "watch: stdin reaches the command" hi "$(echo hi | sh "$script" run -- cat 2>/dev/null)"
+echo '{"maxRunSeconds":0,"idleSeconds":0}' > "$HOME/.config/orca-dev-ops/heavy.json"
+result "watch off: runs, exit code kept" 7 "$(sh "$script" run -- sh -c 'exit 7' 2>/dev/null; echo $?)"
+echo '{"maxRunSeconds":-1,"idleSeconds":1.5,"idleCpuPercent":0}' > "$HOME/.config/orca-dev-ops/heavy.json"
+has "watch: invalid values are refused" "$(st .warning)" \
+  "maxRunSeconds must be an integer >= 0; idleSeconds must be an integer >= 0; idleCpuPercent must be a number > 0 and <= 100"
+echo '{"maxRunSeconds":2,"idleSeconds":0}' > "$HOME/.config/orca-dev-ops/heavy.json"
+chmod 555 "$slotdir"
+result "watch without a slot dir: still stopped" 124 "$(sh "$script" run -- sleep 30 2>/dev/null; echo $?)"
+chmod 755 "$slotdir"
+rm -f "$HOME/.config/orca-dev-ops/heavy.json"
+unset ORCA_HEAVY_WATCH_POLL
+
 # --- usage
 result "no command" 64 "$(sh "$script" 2>/dev/null; echo $?)"
 result "unknown command" 64 "$(sh "$script" go 2>/dev/null; echo $?)"

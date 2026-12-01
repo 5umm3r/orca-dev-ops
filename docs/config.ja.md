@@ -322,6 +322,9 @@ Write は引き続きブロックする。`0` にするとドキュメント以�
 | `heavy.maxLoad` | 0 より大きい数 | `0.8` | 1 分平均の負荷がコア数 × `maxLoad` を超えている間は開始を待つ |
 | `heavy.minFreeMemory` | 0〜100 の整数 | `20` | 空きメモリ（`memory_pressure`）がこの % を下回っている間は開始を待つ。`0` で確認しない |
 | `heavy.maxWaitSeconds` | 0 以上の整数 | `1800` | 合計でこの秒数待ったら、枠なしで警告を出して実行する |
+| `heavy.maxRunSeconds` | 0 以上の整数 | `3600` | コマンドがこの秒数走ったら、プロセスツリーごと止める。`0` で止めない |
+| `heavy.idleSeconds` | 0 以上の整数 | `600` | コマンドのプロセスツリーがこの秒数のあいだ CPU を 1 コアの `idleCpuPercent` % 未満しか使わなかったら止める（CPU を使わず終わらない、固まった実行）。`0` で止めない |
+| `heavy.idleCpuPercent` | 0 より大きく 100 以下の数 | `2` | ツリーを止まっているとみなす CPU 使用率（1 コアに対する %、すぐ終わる子プロセスの分も数える） |
 | `heavy.priority` | `"normal"`、`"low"`、`"background"` | `"low"` | `low`: `nice -n 10`。`background`: macOS の `taskpolicy -b`（高効率コアのみ。かなり遅くなるが、マシンの反応は保たれる） |
 | `heavy.commands` | 空でない文字列の配列 | `[]` | このリポジトリで重いとみなすコマンド文字列。例: `"sh tests/run_all.sh"`、`"xcodebuild"` |
 
@@ -344,6 +347,12 @@ sh "<plugin root>/scripts/orca-heavy.sh" status
   進捗報告にも含まれる。
 - `maxWaitSeconds` を過ぎたら開始する。負荷やメモリの確認だけで待っていた
   なら空いた枠で、枠が埋まっていたなら枠なしで実行する。
+- 実行中はコマンドのプロセスツリーを見張る。`maxRunSeconds` を過ぎるか、
+  `idleSeconds` のあいだ CPU を 1 コアの `idleCpuPercent` % 未満しか使わな
+  かったら、ツリーを止め（TERM、10 秒後に残りを KILL）、理由を stderr に
+  出し（`orca-heavy: stopped: used 0.4 s of CPU in the last 600s (under 2%
+  of a core, idleSeconds 600): hung?: godot ...`）、枠を解放して 124 で終わる。
+  固まったテストが枠を握り続けたり、子がそれを待ち続けたりしない。
 - 待ちがフォアグラウンドのコマンドの制限時間を超えることがあるので、子は
   包んだコマンドをバックグラウンドで実行する（worktree rules）。
 - Codex の子: 枠のディレクトリにサンドボックスから書ける必要がある。

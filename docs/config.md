@@ -343,6 +343,9 @@ back to the default below.
 | `heavy.maxLoad` | number > 0 | `0.8` | Wait before starting while the 1-minute load average exceeds cores * `maxLoad` |
 | `heavy.minFreeMemory` | integer 0-100 | `20` | Wait before starting while the free memory (`memory_pressure`) is below this percentage; `0` turns the check off |
 | `heavy.maxWaitSeconds` | integer >= 0 | `1800` | After waiting this long in total, run anyway without a slot, with a warning |
+| `heavy.maxRunSeconds` | integer >= 0 | `3600` | Stop the command (its whole process tree) once it has run this long; `0` turns it off |
+| `heavy.idleSeconds` | integer >= 0 | `600` | Stop the command when its process tree used less than `idleCpuPercent` of one core over this long (a hung run: no CPU, never exits); `0` turns it off |
+| `heavy.idleCpuPercent` | number > 0 and <= 100 | `2` | The CPU share of one core under which the tree counts as idle (short-lived children count) |
 | `heavy.priority` | `"normal"`, `"low"`, `"background"` | `"low"` | `low`: `nice -n 10`. `background`: macOS `taskpolicy -b` (efficiency cores only; much slower, keeps the machine responsive) |
 | `heavy.commands` | array of non-empty strings | `[]` | Command texts that count as heavy here, e.g. `"sh tests/run_all.sh"`, `"xcodebuild"` |
 
@@ -366,6 +369,13 @@ sh "<plugin root>/scripts/orca-heavy.sh" status
   waiters as JSON; the progress report includes them.
 - After `maxWaitSeconds` it starts anyway: in a free slot when only the load
   or memory check held it back, otherwise without a slot.
+- While the command runs, the wrapper watches its process tree. Past
+  `maxRunSeconds`, or with less than `idleCpuPercent` of one core used over
+  `idleSeconds`, it stops the tree (TERM, then KILL after 10 s), says why on
+  stderr (`orca-heavy: stopped: used 0.4 s of CPU in the last 600s (under 2%
+  of a core, idleSeconds 600): hung?: godot ...`), frees the slot, and exits
+  124. A hung test run therefore cannot hold a slot, or a child waiting on
+  it, forever.
 - A child runs the wrapped command in the background (the worktree rules),
   because a wait can outlast a foreground command.
 - Codex children: the slot directory must be writable from the sandbox. The

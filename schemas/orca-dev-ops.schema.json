@@ -146,6 +146,25 @@
           "default": 1800,
           "description": "After waiting this long in total, run anyway without a slot, with a warning; an integer >= 0."
         },
+        "maxRunSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 3600,
+          "description": "Stop the heavy command (its whole process tree) once it has run this long, exit 124; an integer >= 0 (0 turns it off)."
+        },
+        "idleSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 600,
+          "description": "Stop the heavy command when its process tree used less than idleCpuPercent of one core over this long (a hung run), exit 124; an integer >= 0 (0 turns it off)."
+        },
+        "idleCpuPercent": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 100,
+          "default": 2,
+          "description": "The CPU share of one core under which the heavy command's process tree counts as idle; a number > 0 and <= 100."
+        },
         "priority": {
           "type": "string",
           "enum": ["normal", "low", "background"],

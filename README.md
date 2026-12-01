@@ -26,7 +26,7 @@ is delegated to child worktrees running either Claude or Codex.
 | `scripts/orca-task-create.sh` | Creates a task as the calling coordinator terminal and prints the task ID only, read from `.result.taskId` (or `.result.task.id` on older Orca); any other receipt is an error |
 | `scripts/orca-worker-start.sh` | Starts a dispatched worker on a child terminal once the task ID is confirmed in the Run and the agent header is on screen, retrying once on the start-up race; a start without a dispatch ID is an error |
 | `scripts/orca-progress.sh` | Read-only progress snapshot for the progress report: each unfinished task of the Run with its screen tail, worktree diff size, `TASKS.md` checklist, and unread messages (peek), plus worktrees with no unfinished task |
-| `scripts/orca-heavy.sh` | Runs a heavy command (test suite, build) in one of a few slots shared by the repository's worktrees; the slot count follows the machine's cores and memory, and it also waits while the load or memory pressure is high |
+| `scripts/orca-heavy.sh` | Runs a heavy command (test suite, build) in one of a few slots shared by the repository's worktrees; the slot count follows the machine's cores and memory, it also waits while the load or memory pressure is high, and stops a command that runs past its time limit or uses no CPU for minutes (exit 124) |
 | `scripts/orca-config.sh` | Prints the effective repository settings (`.orca-dev-ops.json`) and reports validation errors |
 | `scripts/orca-usage.sh` | Sums a child worktree's token usage from the local Claude and Codex transcripts |
 | `docs/config.md` | Reference for the repository settings file |

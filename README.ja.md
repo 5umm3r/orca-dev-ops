@@ -25,7 +25,7 @@ Codex の子ワークツリーに委ねる分業を前提とする。
 | `scripts/orca-task-create.sh` | 呼び出したコーディネーターのターミナルとしてタスクを作成し、`.result.taskId`（古い Orca では `.result.task.id`）から読んだタスク ID だけを出力する。それ以外のレシートはエラーにする |
 | `scripts/orca-worker-start.sh` | タスク ID が Run に存在することを確認し、エージェントのヘッダーが画面に出てから子ターミナルでディスパッチワーカーを起動する。起動直後の競合では一度だけ再試行し、ディスパッチ ID のない起動はエラーにする |
 | `scripts/orca-progress.sh` | 進捗報告用の読み取り専用スナップショット。Run の未完了タスクごとに画面末尾、worktree の差分量、`TASKS.md` のチェック数、未読メッセージ（peek）を出し、未完了タスクのない worktree も挙げる |
-| `scripts/orca-heavy.sh` | 重いコマンド（テストスイート、ビルド）を、リポジトリの worktree が共有する少数の枠の 1 つで実行する。枠の数はマシンのコア数とメモリから決まり、負荷やメモリの逼迫が高い間も開始を待つ |
+| `scripts/orca-heavy.sh` | 重いコマンド（テストスイート、ビルド）を、リポジトリの worktree が共有する少数の枠の 1 つで実行する。枠の数はマシンのコア数とメモリから決まり、負荷やメモリの逼迫が高い間も開始を待つ。制限時間を超えたコマンドや、数分 CPU を使わないコマンドは止めて 124 で終わる |
 | `scripts/orca-config.sh` | 有効なリポジトリ設定（`.orca-dev-ops.json`）を表示し、検証エラーを報告する |
 | `scripts/orca-usage.sh` | 子 worktree のトークン使用量を Claude と Codex のローカル transcript から集計する |
 | `docs/config.ja.md` | リポジトリ設定ファイルのリファレンス |

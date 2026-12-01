@@ -20,6 +20,21 @@ ctx() { jq -n --arg cwd "$1" '{cwd:$cwd,hook_event_name:"SessionStart"}' | sh "$
 # has <name> <text> <fixed string>
 has() { result "$1" yes "$(printf '%s' "$2" | grep -qF -- "$3" && echo yes || echo no)"; }
 lacks() { result "$1" no "$(printf '%s' "$2" | grep -qF -- "$3" && echo yes || echo no)"; }
+# few_lines <text>: yes when <text> is at most 6 lines and 900 characters with the plugin root
+# counted as "<root>" (the root is wherever the plugin happens to be checked out).
+few_lines() {
+  printf '%s\n' "$1" | awk -v r="$root" '
+    { while ((i = index($0, r)) > 0) $0 = substr($0, 1, i - 1) "<root>" substr($0, i + length(r))
+      n++; c += length($0) + 1 }
+    END { print (n <= 6 && c - 1 <= 900) ? "yes" : "no" }'
+}
+
+# few_lines itself: the budget still bites, and only the root is discounted.
+long=$(awk 'BEGIN { while (n++ < 901) printf "x" }')
+result "few_lines: 901 characters is too long" no "$(few_lines "$long")"
+result "few_lines: 7 lines is too many" no "$(few_lines "$(printf 'a\nb\nc\nd\ne\nf\ng')")"
+result "few_lines: the root counts as <root>" yes "$(few_lines "$root$root$root$root$root$root$root$root$root$root$(awk 'BEGIN { while (n++ < 820) printf "x" }')")"
+result "few_lines: other text is not discounted" no "$(few_lines "<root><root><root><root><root><root><root><root><root><root>$(awk 'BEGIN { while (n++ < 841) printf "x" }')")"
 
 m=$(ctx "$repo")
 has "master: coordinator" "$m" "coordinator"
@@ -27,7 +42,7 @@ has "master: orca-dev-ops skill" "$m" "orca-dev-ops"
 has "master: base ref helper next to the hooks" "$m" "$root/scripts/orca-base-ref.sh"
 lacks "master: no AskUserQuestion" "$m" "AskUserQuestion"
 lacks "master: no origin/master" "$m" "origin/master"
-result "master: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master: a few lines" yes "$(few_lines "$m")"
 m=$(CLAUDE_PLUGIN_ROOT="$tmp/plugin root" ctx "$repo")
 has "master: base ref helper under CLAUDE_PLUGIN_ROOT" "$m" "$tmp/plugin root/scripts/orca-base-ref.sh"
 has "master, no settings: launch mode ask" "$(ctx "$repo")" "Launch mode: ask"
@@ -37,24 +52,24 @@ lacks "master, no settings: no warning" "$(ctx "$repo")" "Settings warning"
 printf '%s\n' '{"launch":{"mode":"auto","agent":"codex","model":"gpt-sol","effort":"xhigh"}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, auto: mode and values" "$m" "Launch mode: auto (agent codex, model gpt-sol, effort xhigh; no Agent/Model/Effort questions)."
-result "master, auto: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master, auto: a few lines" yes "$(few_lines "$m")"
 lacks "master, auto without escalate: no escalate tier" "$m" "escalate:"
 printf '%s\n' '{"launch":{"mode":"auto","agent":"claude","model":"claude-sonnet-5-5","effort":"medium","escalate":{"model":"claude-opus-5-5","effort":"high"}}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, auto with escalate: default tier" "$m" "Launch mode: auto (agent claude, model claude-sonnet-5-5, effort medium;"
 has "master, auto with escalate: escalate tier" "$m" "escalate: model claude-opus-5-5, effort high, chosen by the coordinator per the escalation criteria, no question)"
 lacks "master, auto with escalate: no Model question" "$m" "only after a Model question"
-result "master, auto with escalate: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master, auto with escalate: a few lines" yes "$(few_lines "$m")"
 lacks "master, auto with escalate only: no top tier" "$m" "top:"
 printf '%s\n' '{"launch":{"mode":"auto","agent":"claude","model":"claude-sonnet-5-5","effort":"medium","escalate":{"model":"claude-opus-5-5","effort":"high"},"top":{"model":"claude-fable-5-2","effort":"high"}}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, auto with top: both higher tiers, chosen by the coordinator" "$m" "escalate: model claude-opus-5-5, effort high; top: model claude-fable-5-2, effort high; each chosen by the coordinator per the escalation criteria, no question)"
-result "master, auto with top: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master, auto with top: a few lines" yes "$(few_lines "$m")"
 printf '%s\n' '{"launch":{"mode":"semi-auto","agent":"codex","model":"gpt-sol","effort":"xhigh"}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, semi-auto: mode and values" "$m" "Launch mode: semi-auto (agent codex, model gpt-sol, effort xhigh; no Agent/Model/Effort questions)."
 lacks "master, semi-auto without escalate: no escalate tier" "$m" "escalate:"
-result "master, semi-auto: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master, semi-auto: a few lines" yes "$(few_lines "$m")"
 printf '%s\n' '{"launch":{"mode":"semi-auto","agent":"claude","model":"claude-sonnet-5-5","effort":"medium","escalate":{"model":"claude-opus-5-5","effort":"high"}}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, semi-auto with escalate: default tier" "$m" "Launch mode: semi-auto (agent claude, model claude-sonnet-5-5, effort medium;"
@@ -64,8 +79,8 @@ lacks "master, semi-auto with escalate only: no top tier" "$m" "top:"
 printf '%s\n' '{"launch":{"mode":"semi-auto","agent":"claude","model":"claude-sonnet-5-5","effort":"medium","escalate":{"model":"claude-opus-5-5","effort":"high"},"top":{"model":"claude-fable-5-2","effort":"high"}}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, semi-auto with top: both higher tiers after a Model question" "$m" "escalate: model claude-opus-5-5, effort high; top: model claude-fable-5-2, effort high; each only after a Model question)"
-result "master, semi-auto with top: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
-result "master, semi-auto with escalate: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master, semi-auto with top: a few lines" yes "$(few_lines "$m")"
+result "master, semi-auto with escalate: a few lines" yes "$(few_lines "$m")"
 printf '%s\n' '{"launch":{"mode":"ask","escalate":{"model":"claude-opus-5-5","effort":"high"}}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, escalate without auto: launch mode ask" "$m" "Launch mode: ask"
@@ -101,12 +116,12 @@ lacks "master, direct: no direct-edit limits line" "$m" "$limits_line"
 has "master, direct: base ref line kept" "$m" "- The base ref is what \`sh \"$root/scripts/orca-base-ref.sh\"\` prints"
 has "master, direct: launch mode line kept" "$m" "Launch mode: ask"
 lacks "master, direct: no warning" "$m" "Settings warning"
-result "master, direct: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master, direct: a few lines" yes "$(few_lines "$m")"
 printf '%s\n' '{"workflow":{"mode":"direct"},"launch":{"mode":"auto","agent":"claude","model":"claude-sonnet-5-5","effort":"medium","escalate":{"model":"claude-opus-5-5","effort":"high"},"top":{"model":"claude-fable-5-2","effort":"high"}}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, direct with the longest launch line: direct text" "$m" "implement in this main checkout"
 has "master, direct with the longest launch line: launch line" "$m" "each chosen by the coordinator per the escalation criteria, no question)"
-result "master, direct with the longest launch line: a few lines" yes "$([ "$(printf '%s\n' "$m" | wc -l)" -le 6 ] && [ ${#m} -le 900 ] && echo yes || echo no)"
+result "master, direct with the longest launch line: a few lines" yes "$(few_lines "$m")"
 c=$(ctx "$child")
 has "child, direct: child text unchanged" "$c" "Implement the plan the coordinator sent and leave all changes uncommitted."
 lacks "child, direct: no direct-mode text" "$c" "implement in this main checkout"

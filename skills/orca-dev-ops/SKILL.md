@@ -655,6 +655,14 @@ the review discipline of "Review, integration, cleanup" for your own
 changes (explicit paths, no blanket `git add -A`). The mode changes nothing
 else: never `--force`, and stop and ask when the base ref is unknown.
 
+Deleting files through Bash (any workflow mode): write each `rm` target as a
+literal absolute path, never through a variable, a command substitution, a
+glob built from either, `eval`, `sh -c`, `xargs`, or `find -delete`, and run
+the `rm` as its own command, not chained after other commands. Claude Code
+cannot statically resolve those forms and stops the turn for user
+confirmation, even with permissions bypassed ("can't rule out a dangerous
+removal"). Prefer leaving temporary files in the scratchpad to deleting them.
+
 ## Token discipline
 
 - Keep master conversations short: plan, start, control, review, ship, clean up.

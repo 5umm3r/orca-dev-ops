@@ -105,7 +105,8 @@ the default; `direct`: the coordinator implements in the main checkout
 without edit limits and commits directly on the base ref, with no child
 worktrees; `auto`: the coordinator chooses per task, with no edit limits in
 the main checkout while no task worktree exists and a `Direct-Reason:`
-commit trailer asked for when a turn ends over them), the launch mode (`ask`: questions before every launch, the default;
+commit trailer asked for when a turn ends over them; the routing criteria
+are in the skill's "Choosing where a task runs"), the launch mode (`ask`: questions before every launch, the default;
 `semi-auto`: a fixed agent, model, and effort without questions, plus one
 `Model` question before an optional escalate tier or an optional top tier
 above it; `auto`: the same without any question, the coordinator choosing the

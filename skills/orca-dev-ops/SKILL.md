@@ -40,7 +40,7 @@ agent, implementing in a child, and controlling the child do not apply. In
 workflow mode `auto`, the master chooses per task: implement in its own main
 checkout (itself or through subagents) as in `direct`, or start a child
 worktree as in this table; state the choice and its reason per task in the
-plan you show the user.
+plan you show the user (see "Choosing where a task runs").
 
 The `orca-dev-ops` plugin ships these hooks and they enforce this for Claude sessions:
 - `orca-role-context.sh` (SessionStart) tells each session whether it is master or child.
@@ -196,6 +196,36 @@ and follow the mode it prints.
   `orca worktree create` and names `workflow.mode`. Do not work around it;
   only the user switches the mode back to `worktree`.
 - Workflow mode `auto`: the same limit as `worktree`.
+
+## Choosing where a task runs (workflow mode auto)
+
+In workflow mode `auto` the coordinator decides, per task and without asking
+the user, where the task runs. Take the first route whose criterion holds:
+
+| Route | Where | Criteria |
+|---|---|---|
+| W | A child task worktree ("Starting a child") | (w1) The change is expected to exceed `limits.smallChangeFiles` or `limits.smallChangeLines`. (w2) A long, multi-step verification loop or more than about 30 minutes of work is expected. (w3) The change alters the meaning of a safety mechanism (hooks, the launch gate, the guard), so implementation and review should be separate. (w4) The coordinator must keep working on something else while this task runs. |
+| S | A read-only investigation subagent | (s1) The cause or the scope is unknown. S is never the final route: when the findings come back, choose again from this table. |
+| P | Parallel subagents editing the main checkout | (p1) Two or more independent pieces of work whose files do not overlap. |
+| D | The coordinator itself, in the main checkout | (d1) None of the above. |
+
+- Record the route in the plan you show the user, one line per task:
+  `route:<W|S|P|D> reason:(<letter>)`, for example `route:W reason:(w1)`.
+  For W, put it in the worktree `--comment` too, next to the `tier:` entry.
+- While a task worktree exists, D and P stay within the limits in "Small
+  changes" (the guard enforces them). Commit or set aside direct change
+  before starting a child over it.
+- When D or P work is about to grow past the limits, move it to a child
+  worktree with the procedure in "Small changes" (`git stash push
+  --include-untracked` or a diff file outside the checkout). A mechanical
+  change (a rename, generated files) may continue directly; its commit
+  carries the `Direct-Reason:` trailer.
+- P: give each subagent the files it may touch and the verification
+  commands, and require the verification output in its report. Do not trust
+  the summary: read `git diff` yourself and rerun the verification before
+  committing.
+- Subagent models follow "Model selection guidance": Haiku for
+  investigation, Sonnet for implementation.
 
 ## Starting a child
 
@@ -680,7 +710,7 @@ turn ends over them, the guard asks once per state for the reason. A direct
 commit of change over the limits carries the trailer
 `Direct-Reason: <why this was implemented directly rather than in a child
 worktree or a subagent>`; if the change has grown too large, move it to a
-child worktree instead. While a task worktree exists (or `orca worktree list`
+child worktree instead (see "Choosing where a task runs"). While a task worktree exists (or `orca worktree list`
 fails), the limits above apply as in `worktree`: commit or set aside direct
 change first, and keep further direct edits within them. Subagent edits in
 the main checkout count as the master's.

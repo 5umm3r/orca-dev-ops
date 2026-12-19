@@ -36,7 +36,11 @@ This table is workflow mode `worktree`, the default. In workflow mode
 settings"), the master plans with the user, implements and tests in its own
 main checkout, runs the repository's required verification, commits directly
 on the base ref, and pushes; no child worktree is created, so choosing an
-agent, implementing in a child, and controlling the child do not apply.
+agent, implementing in a child, and controlling the child do not apply. In
+workflow mode `auto`, the master chooses per task: implement in its own main
+checkout (itself or through subagents) as in `direct`, or start a child
+worktree as in this table; state the choice and its reason per task in the
+plan you show the user.
 
 The `orca-dev-ops` plugin ships these hooks and they enforce this for Claude sessions:
 - `orca-role-context.sh` (SessionStart) tells each session whether it is master or child.
@@ -52,7 +56,13 @@ The `orca-dev-ops` plugin ships these hooks and they enforce this for Claude ses
   `direct` it allows any Write/Edit/NotebookEdit and Bash write of any size in the master's
   own main checkout and blocks every `orca worktree create` (before counting);
   editing linked worktrees and raw `git worktree add/remove` stay blocked, and
-  it does not check commits. In both roles it
+  it does not check commits. In workflow mode `auto` it applies the `worktree`
+  limits while a task worktree of the repository exists (or `orca worktree
+  list` cannot give the count), and lifts them in the master's own main
+  checkout while none exists: nothing over the limits is denied or reported
+  then, and a turn that ends over them is stopped once per state to ask for a
+  `Direct-Reason:` commit trailer (see "Small changes"); `orca worktree create`
+  is limited by `limits.maxWorktrees` as in `worktree`. In both roles it
   blocks `orca orchestration` calls with the Orca attestation variables
   removed or reassigned (every call runs as the calling terminal). In child
   sessions it blocks editing `.orca-dev-ops.json`, commit/push/merge/rebase
@@ -114,8 +124,8 @@ its missing keys reported; the user chooses whether to add them
 A repository can tune this workflow with an optional `.orca-dev-ops.json` at
 its top level (full reference: `docs/config.md` in the plugin): `$schema`
 (any non-empty string, only for editors; initialization writes the plugin's
-`schemas/orca-dev-ops.schema.json` URL), `workflow` (`mode` `worktree` or
-`direct`), `launch`
+`schemas/orca-dev-ops.schema.json` URL), `workflow` (`mode` `worktree`,
+`direct`, or `auto`), `launch`
 (mode `ask`, `semi-auto`, or `auto`, plus `agent`, `model`, `effort`, and in
 `semi-auto` or `auto` an optional `escalate` with `model` and `effort`, and,
 only together with `escalate`, an optional `top` of the same shape), `limits`
@@ -127,7 +137,10 @@ exactly these values when it creates the file, and they stay as written when
 a later plugin version changes a default. `workflow.mode` `direct` means the
 master implements in the main checkout with no edit limits and commits
 directly on the base ref (see "Small changes"); `launch` and `limits` stay
-valid with it, for switching back. Before switching to `direct`, integrate
+valid with it, for switching back. `workflow.mode` `auto` means the master
+chooses per task between implementing in the main checkout (limits lifted
+while no task worktree exists) and child worktrees (see "Small changes").
+Before switching to `direct`, integrate
 and remove the existing task worktrees. The hooks and scripts read it from
 the main checkout only, never from a child worktree. An invalid file is
 ignored as a whole (defaults, launch mode `ask`) with a warning in the session
@@ -168,6 +181,9 @@ and follow the mode it prints.
   in its own main checkout and commits directly on the base ref (see "Small
   changes"); no task worktree or task branch is created. The other
   invariants still hold.
+- Workflow mode `auto`: the two rules above hold for the tasks you give a
+  child worktree; for the tasks you implement in the main checkout, the
+  `direct` rule applies.
 
 ## Limits
 
@@ -179,6 +195,7 @@ and follow the mode it prints.
 - Workflow mode `direct`: no task worktrees at all; the guard blocks every
   `orca worktree create` and names `workflow.mode`. Do not work around it;
   only the user switches the mode back to `worktree`.
+- Workflow mode `auto`: the same limit as `worktree`.
 
 ## Starting a child
 
@@ -654,6 +671,19 @@ directly on the base ref and push; no task branch and no child worktree. Keep
 the review discipline of "Review, integration, cleanup" for your own
 changes (explicit paths, no blanket `git add -A`). The mode changes nothing
 else: never `--force`, and stop and ask when the base ref is unknown.
+
+Workflow mode `auto` (see "Repository settings"): choose per task. While no
+task worktree of the repository exists, the master's own main checkout works
+as in `direct` (implement there yourself or through subagents, verify, commit
+on the base ref, push). Going over the limits above is allowed then; when a
+turn ends over them, the guard asks once per state for the reason. A direct
+commit of change over the limits carries the trailer
+`Direct-Reason: <why this was implemented directly rather than in a child
+worktree or a subagent>`; if the change has grown too large, move it to a
+child worktree instead. While a task worktree exists (or `orca worktree list`
+fails), the limits above apply as in `worktree`: commit or set aside direct
+change first, and keep further direct edits within them. Subagent edits in
+the main checkout count as the master's.
 
 Deleting files through Bash (any workflow mode): write each `rm` target as a
 literal absolute path, never through a variable, a command substitution, a

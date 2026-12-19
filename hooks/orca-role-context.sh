@@ -28,7 +28,11 @@ master)
     launch='ask (Agent/Model/Effort questions before every launch)'
   fi
   base="- The base ref is what \`sh \"$base_ref\"\` prints; do not assume a branch name."
-  if [ "$(orca_config .workflow.mode)" = direct ]; then
+  wmode=$(orca_config .workflow.mode)
+  if [ "$wmode" = auto ]; then
+    work="- Workflow mode auto (workflow.mode in .orca-dev-ops.json): choose per task between implementing in this main checkout, subagents, and child task worktrees. This checkout has no edit limits while no task worktree exists; while one exists, the direct-edit limits apply (the PreToolUse guard enforces them). A direct commit of change over the limits carries a \`Direct-Reason:\` trailer. Direct work: after the repository's verification, commit on the base ref and push; child work is reviewed and integrated as usual.
+$base"
+  elif [ "$wmode" = direct ]; then
     work="- Workflow mode direct (workflow.mode in .orca-dev-ops.json): implement in this main checkout, with no edit limits; after the repository's verification, commit directly on the base ref and push. No child worktrees (\`orca worktree create\` is blocked); switching back is the user's edit of workflow.mode.
 $base"
   else

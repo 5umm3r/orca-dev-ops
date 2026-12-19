@@ -162,7 +162,7 @@ switching back.
 
 | Key | Type | Default | Behavior |
 | --- | --- | --- | --- |
-| `workflow.mode` | `"worktree"` or `"direct"` | `"worktree"` | Where implementation happens (below) |
+| `workflow.mode` | `"worktree"`, `"direct"`, or `"auto"` | `"worktree"` | Where implementation happens (below) |
 
 `worktree` (the default) is the workflow the rest of this document and the
 `orca-dev-ops` skill describe: child agents implement in Orca task
@@ -183,6 +183,25 @@ itself, without child worktrees:
   `workflow.mode`; raw `git worktree add`/`remove` stay blocked as always.
 - The coordinator's session context says so instead of the child-worktree
   lines. Child sessions, the launch gate, and the child rules do not change.
+
+`auto` lets the coordinator choose per task between implementing in its main
+checkout (by itself or through subagents) and child task worktrees:
+
+- While no task worktree of the repository exists, the coordinator's own
+  main checkout works as in `direct`: any file, any tool, any size; nothing
+  is denied before a command or reported after it. A turn that ends with
+  uncommitted non-documentation change over `limits.smallChangeFiles` or
+  `limits.smallChangeLines` is stopped once per state: a direct commit of it
+  carries the trailer `Direct-Reason: <why this was implemented directly>`,
+  or the change moves to a child worktree.
+- While a task worktree exists, or `orca worktree list` cannot give the
+  complete list, the `worktree` limits apply unchanged (an edit within them
+  does not call Orca). Change already over the limits stays; further
+  non-documentation edits are denied until it is committed or set aside.
+- `orca worktree create` is limited by `limits.maxWorktrees` as in
+  `worktree`. Direct work is committed on the base ref after the
+  repository's verification; child work is integrated as in `worktree`.
+- Edits by the coordinator's subagents in the main checkout count as its own.
 
 `launch` and `limits` stay valid together with `direct` and keep their values
 for switching back. The mode is changed only by the user, by editing

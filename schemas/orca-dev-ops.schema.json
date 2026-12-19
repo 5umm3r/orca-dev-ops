@@ -14,13 +14,13 @@
     "workflow": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Where implementation happens: in child task worktrees or directly in the main checkout.",
+      "description": "Where implementation happens: in child task worktrees, directly in the main checkout, or chosen per task by the coordinator.",
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["worktree", "direct"],
+          "enum": ["worktree", "direct", "auto"],
           "default": "worktree",
-          "description": "\"worktree\" (default): child agents implement in Orca task worktrees; the coordinator's direct edits in the main checkout are limited by limits.smallChangeFiles and limits.smallChangeLines, and orca worktree create is limited by limits.maxWorktrees. \"direct\": the coordinator implements in its main checkout with no edit limits and, after the repository's verification, commits directly on the base ref and pushes; orca worktree create is blocked. launch and limits stay valid with \"direct\" and apply again after switching back. Changed only by the user."
+          "description": "\"worktree\" (default): child agents implement in Orca task worktrees; the coordinator's direct edits in the main checkout are limited by limits.smallChangeFiles and limits.smallChangeLines, and orca worktree create is limited by limits.maxWorktrees. \"direct\": the coordinator implements in its main checkout with no edit limits and, after the repository's verification, commits directly on the base ref and pushes; orca worktree create is blocked. \"auto\": the coordinator chooses per task between implementing in its main checkout, subagents, and child worktrees; while no task worktree exists its own main checkout has no edit limits and a turn that ends over limits.smallChangeFiles or limits.smallChangeLines asks once for a Direct-Reason commit trailer; while one exists (or Orca cannot list them) the \"worktree\" limits apply; orca worktree create is limited by limits.maxWorktrees. launch and limits stay valid with \"direct\" and apply again after switching back. Changed only by the user."
         }
       }
     },
@@ -75,7 +75,7 @@
     "limits": {
       "type": "object",
       "additionalProperties": false,
-      "description": "Limits the role guard enforces on the coordinator in workflow mode \"worktree\". In mode \"direct\" they do not apply to the coordinator's own main checkout (and orca worktree create is blocked); they are kept for switching back.",
+      "description": "Limits the role guard enforces on the coordinator in workflow mode \"worktree\", and in mode \"auto\" while a task worktree exists (without one, going over them only asks for a Direct-Reason commit trailer at the end of a turn). In mode \"direct\" they do not apply to the coordinator's own main checkout (and orca worktree create is blocked); they are kept for switching back.",
       "properties": {
         "maxWorktrees": {
           "type": "integer",

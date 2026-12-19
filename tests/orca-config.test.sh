@@ -47,6 +47,9 @@ result "workflow direct: exit 0" 0 "$rc"
 result "workflow direct: taken" direct "$(printf '%s' "$out" | jq -r .workflow.mode)"
 result "workflow direct: limits and launch keep their defaults" '{"mode":"ask"}|{"maxWorktrees":3,"smallChangeFiles":2,"smallChangeLines":20}' \
   "$(printf '%s' "$out" | jq -c .launch)|$(printf '%s' "$out" | jq -c .limits)"
+printf '{"workflow":{"mode":"auto"}}\n' > "$cfg"; show "$repo"
+result "workflow auto: exit 0" 0 "$rc"
+result "workflow auto: taken" auto "$(printf '%s' "$out" | jq -r .workflow.mode)"
 printf '{"workflow":{"mode":"worktree"}}\n' > "$cfg"; show "$repo"
 result "workflow worktree: exit 0" 0 "$rc"
 result "workflow worktree: same as the defaults" "$defaults" "$out"
@@ -174,10 +177,11 @@ invalid "string smallChangeLines" '{"limits":{"smallChangeLines":"20"}}' "limits
 invalid "wakeOnStatus string" '{"monitor":{"wakeOnStatus":"true"}}' "monitor.wakeOnStatus must be true or false"
 invalid "timeoutMs 0" '{"monitor":{"timeoutMs":0}}' "monitor.timeoutMs must be an integer > 0"
 invalid "several problems" '{"x":1,"limits":{"maxWorktrees":0}}' "unknown key x; limits.maxWorktrees"
-invalid "bad workflow mode" '{"workflow":{"mode":"foo"}}' 'workflow.mode must be "worktree" or "direct"'
-invalid "workflow mode with different case" '{"workflow":{"mode":"Direct"}}' 'workflow.mode must be "worktree" or "direct"'
-invalid "numeric workflow mode" '{"workflow":{"mode":1}}' 'workflow.mode must be "worktree" or "direct"'
-invalid "null workflow mode" '{"workflow":{"mode":null}}' 'workflow.mode must be "worktree" or "direct"'
+invalid "bad workflow mode" '{"workflow":{"mode":"foo"}}' 'workflow.mode must be "worktree", "direct", or "auto"'
+invalid "workflow mode with different case" '{"workflow":{"mode":"Direct"}}' 'workflow.mode must be "worktree", "direct", or "auto"'
+invalid "workflow mode auto with different case" '{"workflow":{"mode":"Auto"}}' 'workflow.mode must be "worktree", "direct", or "auto"'
+invalid "numeric workflow mode" '{"workflow":{"mode":1}}' 'workflow.mode must be "worktree", "direct", or "auto"'
+invalid "null workflow mode" '{"workflow":{"mode":null}}' 'workflow.mode must be "worktree", "direct", or "auto"'
 invalid "unknown key under workflow" '{"workflow":{"mode":"direct","commitTo":"main"}}' "unknown key workflow.commitTo"
 invalid "workflow not an object" '{"workflow":"direct"}' "workflow must be an object"
 invalid "mode outside workflow" '{"mode":"direct"}' "unknown key mode"

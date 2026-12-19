@@ -449,7 +449,7 @@ dm_ops "invalid mode" deny
 check "invalid mode: create below the limit" allow "$(run 'orca worktree create --name cc-x' "$dm")"
 msg=$(reason "$(write "$dm/src/new.sh" "$dm")")
 has "invalid mode: deny carries the warning" "$msg" "Settings warning: Ignored $dm/.orca-dev-ops.json"
-has "invalid mode: warning names the key" "$msg" 'workflow.mode must be "worktree" or "direct"'
+has "invalid mode: warning names the key" "$msg" 'workflow.mode must be "worktree", "direct", or "auto"'
 check "invalid mode: default small-change limit applies" allow "$(edit_in "$dm" "$dm/src/a.sh" 20)"
 dcfg '{"workflow":{"mode":"direct"},"limits":{"maxWorktrees":1,"smallChangeFiles":0,"smallChangeLines":0}}'
 check "direct with limits 0: master Edit 25 lines" allow "$(edit_in "$dm" "$dm/src/a.sh" 25)"

@@ -141,6 +141,8 @@ orca_worktrees() {
 # workflow.mode "direct" makes the coordinator implement in the main checkout and commit on the
 # base ref (the role guard lifts its edit limits there and blocks orca worktree create);
 # launch and limits stay valid next to it, for switching back.
+# workflow.mode "auto" lets the coordinator choose per task: the guard lifts the edit limits of
+# its own main checkout while no task worktree exists and applies them while one does.
 # $schema (a non-empty string) only points editors at schemas/orca-dev-ops.schema.json; it is
 # accepted and left out of the effective settings.
 # heavy (opt-in, no defaults here): scripts/orca-heavy.sh limits how many heavy commands (test
@@ -199,7 +201,7 @@ ORCA_CONFIG_CHECK="$ORCA_CONFIG_DEFS"'
     section("limits"; ["maxWorktrees", "smallChangeFiles", "smallChangeLines"]),
     section("heavy"; ['"$ORCA_HEAVY_LOCAL_KEYS"', "commands"]),
     section("monitor"; ["wakeOnStatus", "timeoutMs"]),
-    (.workflow | objects | need("mode"; . == "worktree" or . == "direct"; "\"worktree\" or \"direct\"") | "workflow.\(.)"),
+    (.workflow | objects | need("mode"; . == "worktree" or . == "direct" or . == "auto"; "\"worktree\", \"direct\", or \"auto\"") | "workflow.\(.)"),
     (.launch | objects | (
       need("mode"; . == "ask" or . == "semi-auto" or . == "auto"; "\"ask\", \"semi-auto\", or \"auto\""),
       need("agent"; . == "claude" or . == "codex"; "\"claude\" or \"codex\""),

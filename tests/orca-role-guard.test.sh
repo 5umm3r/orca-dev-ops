@@ -809,6 +809,34 @@ if command -v python3 >/dev/null 2>&1; then
   bwreset "$bw_child"; bwreset "$bwd"
 fi
 
+# workflow.mode auto: while no task worktree exists nothing is reported after a command, and a
+# turn that ends over the limits asks once per state for a Direct-Reason trailer; while one exists,
+# the worktree-mode report and Stop apply.
+bwa="$tmp/bash auto"; mkdir -p "$bwa/src"; lines 30 > "$bwa/src/x.js"; marker "$bwa"
+printf '%s\n' '{"workflow":{"mode":"auto"}}' > "$bwa/.orca-dev-ops.json"
+new_repo "$bwa"; orca_knows "$bwa" main
+if command -v python3 >/dev/null 2>&1; then
+  result "bash auto, no child: python heredoc over the limit is silent" "" "$(cycle "$bwa" "$big_py")"
+  out=$(stop "$bwa" s-auto)
+  result "auto stop, no child: blocks once" yes "$(blocks "$out")"
+  has "auto stop: asks for the trailer" "$(told "$out")" "Direct-Reason:"
+  has "auto stop: names the file" "$(told "$out")" "src/big.js"
+  result "auto stop, same state: silent" "" "$(stop "$bwa" s-auto)"
+  lines 5 >> "$bwa/src/big.js"
+  result "auto stop, grown: blocks again" yes "$(blocks "$(stop "$bwa" s-auto)")"
+  bwreset "$bwa"
+  result "auto stop, within the limits: silent" "" "$(stop "$bwa" s-auto2)"
+  bwa_child="$tmp/workspaces/bwa/cc-bwa"; mkdir -p "$tmp/workspaces/bwa"
+  git -C "$bwa" worktree add -q -b cc-bwa "$bwa_child" && orca_knows "$bwa_child" linked || exit 1
+  out=$(cycle "$bwa" "$big_py")
+  result "bash auto, child: reported" yes "$(blocks "$out")"
+  out=$(stop "$bwa" s-auto3)
+  result "auto stop, child: blocks" yes "$(blocks "$out")"
+  lacks "auto stop, child: worktree-mode message" "$(told "$out")" "Direct-Reason:"
+  has "auto stop, child: offers moving it to a child" "$(told "$out")" "move it to a child worktree"
+  bwreset "$bwa"
+fi
+
 # C: a turn that ends over the limits is stopped once per state.
 bwreset "$bw"
 result "bash C: within the limits, Stop is silent" "" "$(stop "$bw" s-stop)"

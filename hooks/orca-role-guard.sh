@@ -602,10 +602,13 @@ Stop)
   set -- $(printf '%s\n' "$after" | summ)
   [ "$1" -gt "$maxf" ] || [ "$2" -gt "$maxl" ] || exit 0
   fp=$(printf '%s\n' "$after" | cksum | tr -d ' \t')
-  [ "$(cat "$dir/stop-$sid" 2>/dev/null)" = "$fp" ] && exit 0
-  printf '%s\n' "$fp" > "$dir/stop-$sid" || exit 0
+  # The state record holds the reminder's kind too: in workflow.mode auto a task worktree created
+  # or removed over the same change gets the other reminder.
+  auto_free && kind=auto || kind=limits
+  [ "$(cat "$dir/stop-$sid" 2>/dev/null)" = "$fp $kind" ] && exit 0
+  printf '%s\n' "$fp $kind" > "$dir/stop-$sid" || exit 0
   find "$dir" -type f -name 'stop-*' -mtime +7 -exec rm -f {} + 2>/dev/null
-  if auto_free; then
+  if [ "$kind" = auto ]; then
     r="[orca-guard] Workflow mode auto: the main checkout holds uncommitted non-documentation change beyond the small-change limits: $(printf '%s\n' "$after" | file_list). Total: $1 file(s) and $2 changed line(s); the limit is $maxf file(s) and $maxl line(s) (limits.smallChangeFiles, limits.smallChangeLines). No task worktree exists, so this is allowed. If you commit it directly, add the trailer \"Direct-Reason: <why this was implemented directly rather than in a child worktree or a subagent>\" to the commit message. If it has grown too large for the main checkout, move it to a child worktree instead (set it aside with git stash push --include-untracked, or as a diff file outside this checkout, and hand it to the child). If this session did not make the change, ask the user what to do with it. This reminder comes once for this state.${ORCA_CONFIG_ERROR:+ Settings warning: $ORCA_CONFIG_ERROR}"
     jq -n --arg r "$r" '{decision:"block",reason:$r}'
     exit 0

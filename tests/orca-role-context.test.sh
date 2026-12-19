@@ -113,6 +113,10 @@ has "master, direct: no child worktrees" "$m" "No child worktrees (\`orca worktr
 has "master, direct: switching back is the user's edit" "$m" "switching back is the user's edit of workflow.mode"
 lacks "master, direct: no child task worktrees line" "$m" "$wt_line"
 lacks "master, direct: no direct-edit limits line" "$m" "$limits_line"
+has "master, direct: base ref line kept" "$m" "- The base ref is what \`sh \"$root/scripts/orca-base-ref.sh\"\` prints"
+has "master, direct: launch mode line kept" "$m" "Launch mode: ask"
+lacks "master, direct: no warning" "$m" "Settings warning"
+result "master, direct: a few lines" yes "$(few_lines "$m")"
 printf '%s\n' '{"workflow":{"mode":"auto"}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, auto: workflow mode named" "$m" "Workflow mode auto"
@@ -121,10 +125,8 @@ has "master, auto: no limits without task worktrees" "$m" "no edit limits while 
 has "master, auto: reason trailer" "$m" "Direct-Reason:"
 lacks "master, auto: worktree create not blocked" "$m" "is blocked"
 lacks "master, auto: no child task worktrees line" "$m" "$wt_line"
-has "master, direct: base ref line kept" "$m" "- The base ref is what \`sh \"$root/scripts/orca-base-ref.sh\"\` prints"
-has "master, direct: launch mode line kept" "$m" "Launch mode: ask"
-lacks "master, direct: no warning" "$m" "Settings warning"
-result "master, direct: a few lines" yes "$(few_lines "$m")"
+has "master, auto: base ref line kept" "$m" "- The base ref is what \`sh \"$root/scripts/orca-base-ref.sh\"\` prints"
+result "master, auto: a few lines" yes "$(few_lines "$m")"
 printf '%s\n' '{"workflow":{"mode":"direct"},"launch":{"mode":"auto","agent":"claude","model":"claude-sonnet-5-5","effort":"medium","escalate":{"model":"claude-opus-5-5","effort":"high"},"top":{"model":"claude-fable-5-2","effort":"high"}}}' > "$repo/.orca-dev-ops.json"
 m=$(ctx "$repo")
 has "master, direct with the longest launch line: direct text" "$m" "implement in this main checkout"

@@ -474,6 +474,12 @@ check "auto, list truncated: master Edit 25 lines" deny "$(edit_in "$am" "$am/sr
 check "auto, list truncated: master Write src/new.sh" deny "$(write "$am/src/new.sh" "$am")"
 check "auto, list truncated: master Edit 1 line" allow "$(edit_in "$am" "$am/src/a.sh" 1)"
 unset ORCA_STUB_WORKTREE_LIST
+# Orca is asked for the task worktrees only for an edit the limits would deny.
+am_lists() { export ORCA_STUB_LOG="$tmp/am-calls"; : > "$ORCA_STUB_LOG"; printf '%s' "$1" | sh "$guard" >/dev/null; unset ORCA_STUB_LOG; grep -c '^worktree list' "$tmp/am-calls"; }
+n1=$(am_lists "$(edit_in "$am" "$am/src/a.sh" 1)")
+n25=$(am_lists "$(edit_in "$am" "$am/src/a.sh" 25)")
+result "auto: an Edit within the limits does not list task worktrees" 0 "$n1"
+result "auto: an Edit over the limits lists them once" 1 "$n25"
 # Change over the limits made while no task worktree existed, then a child appears.
 lines 60 > "$am/src/a.sh"
 am_child="$tmp/auto task"
@@ -826,6 +832,17 @@ if command -v python3 >/dev/null 2>&1; then
   result "auto stop, grown: blocks again" yes "$(blocks "$(stop "$bwa" s-auto)")"
   bwreset "$bwa"
   result "auto stop, within the limits: silent" "" "$(stop "$bwa" s-auto2)"
+  # The once-per-state reminder follows the mode: a task worktree created (or removed) over the
+  # same change gets the other reminder.
+  lines 100 > "$bwa/src/big.js"
+  has "auto stop, mode switch: Direct-Reason first" "$(told "$(stop "$bwa" s-mode)")" "Direct-Reason:"
+  git -C "$bwa" worktree add -q -b cc-bwa-m "$tmp/workspaces/bwa-m" && orca_knows "$tmp/workspaces/bwa-m" linked || exit 1
+  out=$(stop "$bwa" s-mode)
+  result "auto stop, a child appears over the same change: blocks again" yes "$(blocks "$out")"
+  lacks "auto stop, a child appears: worktree-mode message" "$(told "$out")" "Direct-Reason:"
+  git -C "$bwa" worktree remove --force "$tmp/workspaces/bwa-m" || exit 1
+  has "auto stop, the child is gone: Direct-Reason again" "$(told "$(stop "$bwa" s-mode)")" "Direct-Reason:"
+  bwreset "$bwa"
   bwa_child="$tmp/workspaces/bwa/cc-bwa"; mkdir -p "$tmp/workspaces/bwa"
   git -C "$bwa" worktree add -q -b cc-bwa "$bwa_child" && orca_knows "$bwa_child" linked || exit 1
   out=$(cycle "$bwa" "$big_py")

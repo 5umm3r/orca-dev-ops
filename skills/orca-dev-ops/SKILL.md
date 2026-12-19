@@ -204,8 +204,8 @@ the user, where the task runs. Take the first route whose criterion holds:
 
 | Route | Where | Criteria |
 |---|---|---|
-| W | A child task worktree ("Starting a child") | (w1) The change is expected to exceed `limits.smallChangeFiles` or `limits.smallChangeLines`. (w2) A long, multi-step verification loop or more than about 30 minutes of work is expected. (w3) The change alters the meaning of a safety mechanism (hooks, the launch gate, the guard), so implementation and review should be separate. (w4) The coordinator must keep working on something else while this task runs. |
 | S | A read-only investigation subagent | (s1) The cause or the scope is unknown. S is never the final route: when the findings come back, choose again from this table. |
+| W | A child task worktree ("Starting a child") | (w1) The non-documentation change is expected to exceed `limits.smallChangeFiles` or `limits.smallChangeLines`. (w2) A long, multi-step verification loop or more than about 30 minutes of work is expected. (w3) The change alters the meaning of a safety mechanism (hooks, the launch gate, the guard), so implementation and review should be separate. (w4) The coordinator must keep working on something else while this task runs. |
 | P | Parallel subagents editing the main checkout | (p1) Two or more independent pieces of work whose files do not overlap. |
 | D | The coordinator itself, in the main checkout | (d1) None of the above. |
 
@@ -215,13 +215,19 @@ the user, where the task runs. Take the first route whose criterion holds:
 - While a task worktree exists, D and P stay within the limits in "Small
   changes" (the guard enforces them). Commit or set aside direct change
   before starting a child over it.
-- When D or P work is about to grow past the limits, move it to a child
-  worktree with the procedure in "Small changes" (`git stash push
-  --include-untracked` or a diff file outside the checkout). A mechanical
-  change (a rename, generated files) may continue directly; its commit
-  carries the `Direct-Reason:` trailer.
+- When D or P work grows past the limits, move it to a child worktree with
+  the procedure in "Small changes" (`git stash push --include-untracked` or
+  a diff file outside the checkout), unless the change is
+  mechanical or nearly finished (a rename, generated files, or less work
+  left than a handoff costs); then finish it directly and give its commit the
+  `Direct-Reason:` trailer.
 - P: give each subagent the files it may touch and the verification
-  commands, and require the verification output in its report. Do not trust
+  commands, and require the verification output in its report. Each
+  subagent must leave its changes uncommitted and run no git command that
+  changes the index, HEAD, the stash, or files outside its own (no `git
+  stash`, `git checkout --`, `git add -A`, `git commit`), and runs heavy
+  commands (test suites, builds) only through `orca-heavy.sh run --`; the
+  full suite is the coordinator's. Do not trust
   the summary: read `git diff` yourself and rerun the verification before
   committing.
 - Subagent models follow "Model selection guidance": Haiku for
@@ -709,8 +715,9 @@ on the base ref, push). Going over the limits above is allowed then; when a
 turn ends over them, the guard asks once per state for the reason. A direct
 commit of change over the limits carries the trailer
 `Direct-Reason: <why this was implemented directly rather than in a child
-worktree or a subagent>`; if the change has grown too large, move it to a
-child worktree instead (see "Choosing where a task runs"). While a task worktree exists (or `orca worktree list`
+worktree or a subagent>`. Unless the change is
+mechanical or nearly finished, move it to a child worktree instead
+(see "Choosing where a task runs"). While a task worktree exists (or `orca worktree list`
 fails), the limits above apply as in `worktree`: commit or set aside direct
 change first, and keep further direct edits within them. Subagent edits in
 the main checkout count as the master's.

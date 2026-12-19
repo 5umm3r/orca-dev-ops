@@ -455,6 +455,38 @@ dcfg '{"workflow":{"mode":"direct"},"limits":{"maxWorktrees":1,"smallChangeFiles
 check "direct with limits 0: master Edit 25 lines" allow "$(edit_in "$dm" "$dm/src/a.sh" 25)"
 has "direct with limits 0: create denied for the mode, not the count" "$(reason "$(run 'orca worktree create --name cc-x' "$dm")")" "sets workflow.mode \"direct\""
 
+# --- workflow.mode "auto": no edit limits in the master's own main checkout while no task
+# worktree exists; while one exists (or Orca cannot list them) the worktree-mode limits apply.
+am="$tmp/auto repo"; mkdir -p "$am/src"
+for f in a b c; do lines 30 > "$am/src/$f.sh"; done
+marker "$am"
+printf '%s\n' '{"workflow":{"mode":"auto"}}' > "$am/.orca-dev-ops.json"
+new_repo "$am"; orca_knows "$am" main
+am_nb() { jq -n --arg cwd "$am" --arg f "$am/src/n.ipynb" '{cwd:$cwd,tool_name:"NotebookEdit",tool_input:{notebook_path:$f,new_source:"x"}}'; }
+check "auto, no child: master Edit 25 lines" allow "$(edit_in "$am" "$am/src/a.sh" 25)"
+check "auto, no child: master Write src/new.sh" allow "$(write "$am/src/new.sh" "$am")"
+check "auto, no child: master NotebookEdit" allow "$(am_nb)"
+check "auto, no child: bash write" allow "$(jq -n --arg cwd "$am" '{hook_event_name:"PreToolUse",cwd:$cwd,tool_name:"Bash",tool_use_id:"toolu_am",tool_input:{command:"echo x > src/x.sh"}}')"
+check "auto, no child: orca worktree create" allow "$(run 'orca worktree create --name cc-x --json' "$am")"
+check "auto: master of another repo Edit 25 lines" deny "$(edit_in "$repo" "$am/src/a.sh" 25)"
+export ORCA_STUB_WORKTREE_LIST=truncated
+check "auto, list truncated: master Edit 25 lines" deny "$(edit_in "$am" "$am/src/a.sh" 25)"
+check "auto, list truncated: master Write src/new.sh" deny "$(write "$am/src/new.sh" "$am")"
+check "auto, list truncated: master Edit 1 line" allow "$(edit_in "$am" "$am/src/a.sh" 1)"
+unset ORCA_STUB_WORKTREE_LIST
+# Change over the limits made while no task worktree existed, then a child appears.
+lines 60 > "$am/src/a.sh"
+am_child="$tmp/auto task"
+git -C "$am" worktree add -q -b auto-task "$am_child" && orca_knows "$am_child" linked || exit 1
+check "auto, over the limit then child: master Edit 1 line" deny "$(edit_in "$am" "$am/src/b.sh" 1)"
+git -C "$am" checkout -q -- src
+check "auto, child: master Edit 25 lines" deny "$(edit_in "$am" "$am/src/a.sh" 25)"
+check "auto, child: master Write src/new.sh" deny "$(write "$am/src/new.sh" "$am")"
+check "auto, child: master NotebookEdit" deny "$(am_nb)"
+check "auto, child: bash write" deny "$(jq -n --arg cwd "$am" '{hook_event_name:"PreToolUse",cwd:$cwd,tool_name:"Bash",tool_use_id:"toolu_am",tool_input:{command:"echo x > src/x.sh"}}')"
+check "auto, child: master Edit 1 line" allow "$(edit_in "$am" "$am/src/a.sh" 1)"
+has "auto, child: deny message is the worktree-mode limit" "$(reason "$(edit_in "$am" "$am/src/a.sh" 25)")" "limits.smallChangeFiles, limits.smallChangeLines"
+
 # --- slow Orca CLI: the call is cut off at ORCA_CLI_TIMEOUT and the role falls back to git
 reset
 unset ORCA_STUB

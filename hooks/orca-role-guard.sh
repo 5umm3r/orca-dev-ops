@@ -2,6 +2,9 @@
 # PreToolUse guard: master plans, reviews, commits and pushes; child worktrees only implement.
 # In workflow mode direct (.orca-dev-ops.json), the master also implements in its own main
 # checkout without edit limits and creates no task worktrees; the child rules do not change.
+# In workflow mode auto, the master's own main checkout has no edit limits while no task worktree
+# exists (a turn over them is stopped once to ask for a Direct-Reason trailer) and the worktree-mode
+# limits while one exists or Orca cannot list them.
 # The master's small-change limits also cover file writes through Bash: a write it can see in
 # the command is denied (PreToolUse), the rest is counted after the command (PostToolUse and
 # PostToolUseFailure) and reported, and a turn that ends over the limits is stopped once (Stop).
@@ -227,9 +230,10 @@ bounded() {
 }
 tab=$(printf '\t')
 # --- The master's small-change limits (limits.smallChangeFiles, limits.smallChangeLines).
-# own_limits: true when they apply to this session's own checkout (the master in its main checkout,
-# workflow.mode not direct); sets wmode, maxf, maxl, and the limit message. In workflow.mode auto
-# the caller lifts them with auto_free once it knows they would stop or report something.
+# own_limits: true when they may apply to this session's own checkout (the master in its main
+# checkout, workflow.mode worktree or auto); sets wmode, maxf, maxl, and the limit message. In
+# workflow.mode auto the caller lifts them with auto_free once it knows they would stop or report
+# something.
 own_limits() {
   [ "$role" = master ] || return 1
   orca_config_load "$own"
@@ -241,8 +245,8 @@ own_limits() {
 # task_worktree_count <checkout>: how many task worktrees (all but the main one) Orca lists for
 # this repository; nothing when Orca cannot give the complete list.
 task_worktree_count() {
-  _m=$(orca_main_checkout "$1")
-  (cd "$1" 2>/dev/null && orca_cli worktree list --repo "path:${_m:-$1}" --json 2>/dev/null) \
+  _twc_main=$(orca_main_checkout "$1")
+  (cd "$1" 2>/dev/null && orca_cli worktree list --repo "path:${_twc_main:-$1}" --json 2>/dev/null) \
     | jq -r 'select(.ok == true and (.result.worktrees | type) == "array" and .result.truncated != true)
       | [.result.worktrees[] | select(.isMainWorktree != true)] | length' 2>/dev/null
 }
@@ -783,18 +787,18 @@ Edit|Write|NotebookEdit)
   [ "$ftop" = "$own" ] && [ "$wmode" = direct ] && exit 0
   # workflow.mode "auto": the same, while no task worktree exists (checked only for an edit the
   # limits would deny).
-  free() { [ "$ftop" = "$own" ] && auto_free; }
+  own_auto_free() { [ "$ftop" = "$own" ] && auto_free; }
   maxf=$(orca_config .limits.smallChangeFiles) maxl=$(orca_config .limits.smallChangeLines)
   set_limit
-  case "$tool" in Edit) ;; *) free && exit 0; deny "$limit" ;; esac
+  case "$tool" in Edit) ;; *) own_auto_free && exit 0; deny "$limit" ;; esac
   # Lines this edit changes; empty when the edit uses replace_all.
   n=$(printf '%s' "$input" | jq '.tool_input | select(.replace_all != true) | [.old_string, .new_string] | map(. // "" | split("\n") | length) | max')
-  [ -z "$n" ] && { free && exit 0; deny "$limit"; }
+  [ -z "$n" ] && { own_auto_free && exit 0; deny "$limit"; }
   # Existing uncommitted non-documentation changes (tracked and untracked) plus this edit.
   set -- $({ uncommitted_rows "$repo"; printf '%s\t0\t%s\n' "$n" "$rel"; } | nondoc_sum | summ)
   [ "$1" -le "$maxf" ] && [ "$2" -le "$maxl" ] && fits=yes || fits=no
   [ "$fits" = yes ] && exit 0
-  free && exit 0
+  own_auto_free && exit 0
   deny "$limit"
   ;;
 esac

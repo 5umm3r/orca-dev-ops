@@ -208,7 +208,11 @@ for switching back. The mode is changed only by the user, by editing
 `workflow.mode`; the coordinator never edits it on its own (the guard's deny
 message says so too). Before switching to `direct`, integrate and remove the
 existing task worktrees: worktrees that remain keep the child rules, and the
-coordinator still cannot edit them. The session-start context is not
+coordinator still cannot edit them. Switching from `auto` to `worktree` needs
+no preparation for task worktrees, which `auto` already runs as `worktree`
+does; commit or set aside direct change over the limits first, because the
+limits apply to it from then on. Switching from `auto` to `direct` needs the
+same preparation as from `worktree`. The session-start context is not
 updated by a switch; run `scripts/orca-config.sh show` to confirm the mode in
 effect.
 

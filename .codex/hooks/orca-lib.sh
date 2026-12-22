@@ -141,6 +141,8 @@ orca_worktrees() {
 # workflow.mode "direct" makes the coordinator implement in the main checkout and commit on the
 # base ref (the role guard lifts its edit limits there and blocks orca worktree create);
 # launch and limits stay valid next to it, for switching back.
+# workflow.mode "auto" lets the coordinator choose per task: the guard lifts the edit limits of
+# its own main checkout while no task worktree exists and applies them while one does.
 # $schema (a non-empty string) only points editors at schemas/orca-dev-ops.schema.json; it is
 # accepted and left out of the effective settings.
 # heavy (opt-in, no defaults here): scripts/orca-heavy.sh limits how many heavy commands (test
@@ -159,10 +161,10 @@ ORCA_CONFIG_DEFAULTS='{"workflow":{"mode":"worktree"},"launch":{"mode":"ask"},"l
 # suggested "value" only when adding that value to the file keeps it valid. The hooks do not use it.
 ORCA_CONFIG_OPT_IN='{path: ["launch", "agent"]}, {path: ["launch", "model"]}, {path: ["launch", "effort"]},
   ({path: ["launch", "escalate"]} + if (.launch.mode == "semi-auto" or .launch.mode == "auto") and .launch.agent == "claude"
-    then {value: {model: "claude-opus-5-5", effort: "high"}} else {} end),
+    then {value: {model: "opus", effort: "high"}} else {} end),
   ({path: ["launch", "top"]} + if (.launch.mode == "semi-auto" or .launch.mode == "auto") and .launch.agent == "claude"
       and (.launch.escalate | type) == "object"
-    then {value: {model: "claude-fable-5-2", effort: "high"}} else {} end)'
+    then {value: {model: "fable", effort: "high"}} else {} end)'
 # The checks of the heavy keys, as a jq expression over one object, emitting "<key> must be ..."
 # lines: shared by the repository file (heavy.<key>) and the per-machine file.
 ORCA_HEAVY_CHECK='need("concurrency"; . == "auto" or (int and . >= 1); "\"auto\" or an integer >= 1"),
@@ -199,7 +201,7 @@ ORCA_CONFIG_CHECK="$ORCA_CONFIG_DEFS"'
     section("limits"; ["maxWorktrees", "smallChangeFiles", "smallChangeLines"]),
     section("heavy"; ['"$ORCA_HEAVY_LOCAL_KEYS"', "commands"]),
     section("monitor"; ["wakeOnStatus", "timeoutMs"]),
-    (.workflow | objects | need("mode"; . == "worktree" or . == "direct"; "\"worktree\" or \"direct\"") | "workflow.\(.)"),
+    (.workflow | objects | need("mode"; . == "worktree" or . == "direct" or . == "auto"; "\"worktree\", \"direct\", or \"auto\"") | "workflow.\(.)"),
     (.launch | objects | (
       need("mode"; . == "ask" or . == "semi-auto" or . == "auto"; "\"ask\", \"semi-auto\", or \"auto\""),
       need("agent"; . == "claude" or . == "codex"; "\"claude\" or \"codex\""),

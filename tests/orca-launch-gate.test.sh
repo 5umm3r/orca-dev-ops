@@ -240,6 +240,16 @@ check "auto codex: other model denies" deny "$(input "orca terminal create --com
 check "auto codex: missing effort denies" deny "$(input "orca terminal create --command \"$codex_cmd -m gpt-sol\"" "$all")"
 check "auto codex: claude denies" deny "$(input 'orca terminal create --command "claude --model gpt-sol --effort xhigh"' "$all")"
 
+# Model aliases are compared as written: the launch must pass the same string as the settings.
+printf '%s\n' '{"launch":{"mode":"auto","agent":"claude","model":"sonnet","effort":"medium","escalate":{"model":"opus","effort":"high"},"top":{"model":"fable","effort":"high"}}}' > "$cfg"
+for t in 'sonnet medium' 'opus high' 'fable high'; do
+  check "auto alias: ${t% *} worker-start allows" allow "$(input "orca orchestration worker-start --task t --agent claude --model ${t% *} --effort ${t#* }" '')"
+  check "auto alias: ${t% *} terminal create allows" allow "$(input "orca terminal create --command \"claude --model ${t% *} --effort ${t#* }\"" '')"
+done
+check "auto alias: the full ID denies" deny "$(input 'orca orchestration worker-start --task t --agent claude --model claude-opus-5-6 --effort high' '')"
+printf '%s\n' '{"launch":{"mode":"auto","agent":"claude","model":"claude-opus-5-6","effort":"high"}}' > "$cfg"
+check "auto full ID: the alias denies" deny "$(input 'orca orchestration worker-start --task t --agent claude --model opus --effort high' '')"
+
 # Mode semi-auto with launch.escalate: the default tier as above; the escalate tier only after an
 # answered Model question.
 printf '%s\n' '{"launch":{"mode":"semi-auto","agent":"claude","model":"claude-sonnet-5-5","effort":"medium","escalate":{"model":"claude-opus-5-5","effort":"high"}}}' > "$cfg"

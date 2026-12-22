@@ -161,10 +161,10 @@ ORCA_CONFIG_DEFAULTS='{"workflow":{"mode":"worktree"},"launch":{"mode":"ask"},"l
 # suggested "value" only when adding that value to the file keeps it valid. The hooks do not use it.
 ORCA_CONFIG_OPT_IN='{path: ["launch", "agent"]}, {path: ["launch", "model"]}, {path: ["launch", "effort"]},
   ({path: ["launch", "escalate"]} + if (.launch.mode == "semi-auto" or .launch.mode == "auto") and .launch.agent == "claude"
-    then {value: {model: "claude-opus-5-5", effort: "high"}} else {} end),
+    then {value: {model: "opus", effort: "high"}} else {} end),
   ({path: ["launch", "top"]} + if (.launch.mode == "semi-auto" or .launch.mode == "auto") and .launch.agent == "claude"
       and (.launch.escalate | type) == "object"
-    then {value: {model: "claude-fable-5-2", effort: "high"}} else {} end)'
+    then {value: {model: "fable", effort: "high"}} else {} end)'
 # The checks of the heavy keys, as a jq expression over one object, emitting "<key> must be ..."
 # lines: shared by the repository file (heavy.<key>) and the per-machine file.
 ORCA_HEAVY_CHECK='need("concurrency"; . == "auto" or (int and . >= 1); "\"auto\" or an integer >= 1"),

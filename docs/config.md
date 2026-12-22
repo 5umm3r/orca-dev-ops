@@ -92,10 +92,10 @@ also reports what a newer plugin offers and what a reset would lose:
   with a `$schema` of its own is not reported as missing it.
 - `settings: missing key <key> (suggested <value>)`: an opt-in key with a
   suggested value that keeps the file valid. Two keys have one:
-  `launch.escalate` is `{"model": "claude-opus-5-5", "effort": "high"}`,
+  `launch.escalate` is `{"model": "opus", "effort": "high"}`,
   offered when the file has `launch.mode` `"semi-auto"` or `"auto"` and
   `launch.agent: "claude"`; `launch.top` is
-  `{"model": "claude-fable-5-2", "effort": "high"}`, offered under the same
+  `{"model": "fable", "effort": "high"}`, offered under the same
   conditions when the file already has `launch.escalate`. A file without
   `escalate` therefore gets `escalate` from one `--settings=add` and is offered
   `top` only on the next run, so the costlier tier is always a separate choice.
@@ -134,9 +134,9 @@ line per section.
 {
   "$schema":  "https://raw.githubusercontent.com/5umm3r/orca-dev-ops/main/schemas/orca-dev-ops.schema.json",
   "workflow": { "mode": "worktree" },
-  "launch":   { "mode": "auto", "agent": "claude", "model": "claude-sonnet-5-5", "effort": "medium",
-                "escalate": { "model": "claude-opus-5-5", "effort": "high" },
-                "top":      { "model": "claude-fable-5-2", "effort": "high" } },
+  "launch":   { "mode": "auto", "agent": "claude", "model": "sonnet", "effort": "medium",
+                "escalate": { "model": "opus", "effort": "high" },
+                "top":      { "model": "fable", "effort": "high" } },
   "limits":   { "maxWorktrees": 3, "smallChangeFiles": 2, "smallChangeLines": 20 }
 }
 ```
@@ -256,6 +256,17 @@ grade-to-effort mapping of the skill does not apply in `semi-auto` or
 `auto`. Without `launch.escalate`, `semi-auto` and `auto` behave the same; they
 differ only in how the escalate and top tiers are chosen (below).
 
+For Claude, `launch.model` and the `model` of `launch.escalate` and
+`launch.top` can be an alias (`sonnet`, `opus`, `fable`) instead of a full
+model ID such as `claude-opus-5-6`. Claude Code resolves an alias to the latest
+model of that family it knows, so the file needs no edit when a new model comes
+out; an older Claude Code can still resolve it to the previous model. Use a
+full ID to pin one version. Because the gate compares the values as written and
+does not resolve aliases, the launch command must pass the same string as the
+file: with `"model": "opus"`, `--model opus` is allowed and
+`--model claude-opus-5-6` is denied, and the other way round. The aliases are
+Claude Code's own; for Codex, write the model value Codex accepts.
+
 #### `launch.escalate`
 
 `launch.escalate` is an optional `{model, effort}` that adds a second tier to
@@ -300,7 +311,7 @@ question before every escalate launch).
 
 `launch.top` is an optional `{model, effort}` that adds a third, highest tier
 on top of `launch.escalate`, for example
-`{"model": "claude-fable-5-2", "effort": "high"}` (Fable 5.2 costs twice Opus
+`{"model": "fable", "effort": "high"}` (Fable 5.2 costs twice Opus
 5.5). It has the same shape and rules as `escalate` (only `model` and
 `effort`, the agent is `launch.agent`), and it is valid only when
 `launch.escalate` is also set, which in turn needs `launch.mode` `"semi-auto"`

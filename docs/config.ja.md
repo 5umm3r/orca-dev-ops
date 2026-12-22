@@ -89,9 +89,9 @@ JSON にはコメントが無く、ローダー（jq）もコメントを拒否�
   追加してもファイルが有効なままになる推奨値があるもの。現在は 2 つある。
   `launch.escalate` は、ファイルの `launch.mode` が `"semi-auto"` または `"auto"` で、
   `launch.agent` が `"claude"` のときに
-  `{"model": "claude-opus-5-5", "effort": "high"}` を提示する。`launch.top` は、
+  `{"model": "opus", "effort": "high"}` を提示する。`launch.top` は、
   同じ条件に加えてファイルにすでに `launch.escalate` があるときに
-  `{"model": "claude-fable-5-2", "effort": "high"}` を提示する。そのため
+  `{"model": "fable", "effort": "high"}` を提示する。そのため
   `escalate` の無いファイルでは、1 回目の `--settings=add` で `escalate` が追加され、
   `top` が提示されるのは次の実行からになる。費用の高い段階は、必ず別に選ぶことになる。
 - `settings: available key <キー> (no default; set by hand, see docs/config.md)`:
@@ -127,9 +127,9 @@ UPDATED: ...` または `SETTINGS NOT RESET: ...`）。どちらも終了コー�
 {
   "$schema":  "https://raw.githubusercontent.com/5umm3r/orca-dev-ops/main/schemas/orca-dev-ops.schema.json",
   "workflow": { "mode": "worktree" },
-  "launch":   { "mode": "auto", "agent": "claude", "model": "claude-sonnet-5-5", "effort": "medium",
-                "escalate": { "model": "claude-opus-5-5", "effort": "high" },
-                "top":      { "model": "claude-fable-5-2", "effort": "high" } },
+  "launch":   { "mode": "auto", "agent": "claude", "model": "sonnet", "effort": "medium",
+                "escalate": { "model": "opus", "effort": "high" },
+                "top":      { "model": "fable", "effort": "high" } },
   "limits":   { "maxWorktrees": 3, "smallChangeFiles": 2, "smallChangeLines": 20 }
 }
 ```
@@ -242,6 +242,16 @@ UPDATED: ...` または `SETTINGS NOT RESET: ...`）。どちらも終了コー�
 `semi-auto` と `auto` では使わない。`launch.escalate` が無ければ `semi-auto` と `auto`
 の動作は同じで、違いはエスカレート先と最上位の段階を誰が選ぶかだけである（後述）。
 
+Claude の場合、`launch.model` と、`launch.escalate`・`launch.top` の `model` には、
+`claude-opus-5-6` のようなフルのモデル ID の代わりにエイリアス（`sonnet`・`opus`・
+`fable`）を書ける。エイリアスは Claude Code が、対応しているその系列の最新モデルに
+解決するため、新しいモデルが出てもファイルを書き換えなくてよい。Claude Code が古いと、
+前のモデルに解決されることがある。バージョンを固定するにはフルの ID を書く。
+ゲートは値を書かれたとおりに比較し、エイリアスを解決しないので、起動コマンドには
+ファイルと同じ文字列を渡す。`"model": "opus"` なら `--model opus` は許可し、
+`--model claude-opus-5-6` は拒否する。逆の組み合わせも拒否する。エイリアスは
+Claude Code の機能なので、Codex では Codex が受け付けるモデル値を書く。
+
 #### `launch.escalate`
 
 `launch.escalate` は任意の `{model, effort}` で、`semi-auto` と `auto` に 2 つ目の
@@ -281,7 +291,7 @@ UPDATED: ...` または `SETTINGS NOT RESET: ...`）。どちらも終了コー�
 #### `launch.top`
 
 `launch.top` は任意の `{model, effort}` で、`launch.escalate` の上に 3 つ目の、最上位の
-段階を加える。例は `{"model": "claude-fable-5-2", "effort": "high"}`（Fable 5.2 の
+段階を加える。例は `{"model": "fable", "effort": "high"}`（Fable 5.2 の
 料金は Opus 5.5 の 2 倍）。形式と規則は `escalate` と同じで（`model` と `effort` だけを
 持ち、エージェントは `launch.agent`）、`launch.escalate` もあるときだけ有効である。
 `escalate` は `launch.mode` が `"semi-auto"` または `"auto"` のときだけ有効なので、
